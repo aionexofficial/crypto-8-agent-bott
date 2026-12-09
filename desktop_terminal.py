@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
-import sqlite3,os,subprocess,threading,queue
+import sqlite3,os,subprocess,threading,queue,json,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"AIONEX"
@@ -47,6 +47,9 @@ def refresh():
             equity,peak,halted=db.execute("SELECT equity,peak,halted FROM shared_account").fetchone()
             marked=marked_equity(db,equity)
             active=db.execute("SELECT active FROM multi_control").fetchone()[0]
+            for item in ai_table.get_children():ai_table.delete(item)
+            for venue,market,ts,payload in db.execute("SELECT venue,market,ts,payload FROM multi_decisions ORDER BY ts DESC LIMIT 100"):
+                d=json.loads(payload);ai_table.insert("","end",values=(venue,market,d.get("decision"),str(d.get("agents",{})),round(time.time()-ts)))
             balance.set(f"Sermaye {equity:.2f} USDT | Anlık {marked if marked is not None else 'veri eski'} | Risk {'KİLİTLİ' if halted else 'normal'} | {'Aktif' if active else 'Durdu'}")
             for item in table.get_children():table.delete(item)
             for item in history.get_children():history.delete(item)
@@ -81,6 +84,10 @@ from desktop_live import LivePanel
 live=LivePanel(tabs);tabs.add(live,text="Canlı fiyat / Emir defteri")
 from desktop_events import Events
 events=Events(tabs);tabs.add(events,text="Balina / Likidasyon")
+ai_tab=ttk.Frame(tabs);tabs.add(ai_tab,text="AI Merkezi")
+ai_table=ttk.Treeview(ai_tab,columns=("Borsa","Coin","Karar","8 Ajan","Yaş sn"),show="headings")
+for col in ai_table["columns"]:ai_table.heading(col,text=col)
+ai_table.column("8 Ajan",width=480);ai_table.pack(fill="both",expand=True)
 history=ttk.Treeview(trades,columns=("Borsa","Coin","Çıkış","Net K/Z"),show="headings")
 for col in history["columns"]:history.heading(col,text=col)
 history.pack(fill="both",expand=True)
