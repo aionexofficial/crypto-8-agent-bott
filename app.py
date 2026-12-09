@@ -22,6 +22,8 @@ st.markdown("""<style>
 st.title("AIONEX")
 st.caption("Trading Terminal • Sanal işlem")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
+from terminal_status import status_panel
+status_panel()
 
 # Public market overview uses independent exchange feeds; never substitutes execution prices.
 import requests
