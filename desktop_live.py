@@ -9,8 +9,9 @@ class LivePanel(ttk.Frame):
         self.info=tk.StringVar(value="Bağlantı bekleniyor")
         ttk.Combobox(self,textvariable=self.symbol,values=("BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"),state="readonly").pack(pady=8)
         ttk.Label(self,textvariable=self.info).pack()
-        self.book=ttk.Treeview(self,columns=("Taraf","Fiyat","Miktar"),show="headings",height=30)
-        for c in self.book["columns"]:self.book.heading(c,text=c)
+        self.book=ttk.Treeview(self,columns=("Taraf","Fiyat","Miktar"),show="headings",height=8)
+        for c in self.book["columns"]:
+            self.book.heading(c,text=c);self.book.column(c,width=65,minwidth=30)
         self.book.pack(fill="both",expand=True)
         self.refresh()
     def refresh(self):
