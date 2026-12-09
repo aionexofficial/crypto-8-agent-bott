@@ -1,0 +1,80 @@
+"""Paper only. Public Binance USD-M data; no credentials or order endpoints."""
+import json, sqlite3, time, math, argparse
+from urllib.request import urlopen
+from urllib.parse import urlencode
+from .futures_signal import signal, exit_decision
+
+SYMBOLS=("BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT")
+FEE=.0006
+SLIP=.0005
+def get(path, **params):
+    with urlopen("https://fapi.binance.com"+path+"?"+urlencode(params),timeout=10) as r:
+        return json.load(r)
+
+def init(db):
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS futures_account(id INTEGER PRIMARY KEY,cash REAL,halted INTEGER);
+    INSERT OR IGNORE INTO futures_account VALUES(1,1000,0);
+    CREATE TABLE IF NOT EXISTS futures_positions(symbol TEXT PRIMARY KEY,side TEXT,entry REAL,qty REAL,margin REAL,peak REAL,fee REAL);
+    CREATE TABLE IF NOT EXISTS futures_trades(ts REAL,symbol TEXT,side TEXT,reason TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
+    """)
+def tick(db,symbol):
+    candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
+    now=int(time.time()*1000)
+    closed=[c for c in candles if int(c[6])<now]
+    if len(closed)<200 or now-int(closed[-1][6])>360000: return
+    sig=signal([float(c[4]) for c in closed],[float(c[5]) for c in closed])
+    quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
+    bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
+    if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        cash,halted=db.execute("SELECT cash,halted FROM futures_account").fetchone()
+        pos=db.execute("SELECT side,entry,qty,margin,peak,fee FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
+        if pos:
+            side,entry,qty,margin,peak,fee=pos
+            d=1 if side=="LONG" else -1
+            mark=bid if d==1 else ask
+            peak=max(peak,mark) if d==1 else min(peak,mark)
+            reason=exit_decision(side,entry,mark,peak,sig)
+            db.execute("UPDATE futures_positions SET peak=? WHERE symbol=?",(peak,symbol))
+            if reason not in ("HOLD","INVALID"):
+                fill=mark*(1-d*SLIP)
+                pnl=d*qty*(fill-entry)-qty*fill*FEE
+                db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin+pnl,))
+                db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
+                db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee))
+            return
+        seen=db.execute("SELECT candle FROM futures_seen WHERE symbol=?",(symbol,)).fetchone()
+        candle=int(closed[-1][0])
+        if seen and seen[0]==candle: return
+        db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
+        loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM futures_trades WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
+        exposure=db.execute("SELECT COALESCE(SUM(margin),0) FROM futures_positions").fetchone()[0]
+        equity=cash+exposure
+        if halted or sig=="WAIT" or loss>=.03*equity or (ask-bid)/bid>.002: return
+        margin=min(10,equity*.01,max(0,equity*.05-exposure))
+        if margin<=0 or cash<margin*(1+FEE): return
+        d=1 if sig=="LONG" else -1
+        entry=(ask if d==1 else bid)*(1+d*SLIP)
+        qty=margin/entry
+        fee=margin*FEE
+        db.execute("INSERT INTO futures_positions VALUES(?,?,?,?,?,?,?)",(symbol,sig,entry,qty,margin,entry,fee))
+        db.execute("UPDATE futures_account SET cash=cash-? WHERE id=1",(margin+fee,))
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--db",default="paper_v4.sqlite")
+    p.add_argument("--once",action="store_true")
+    args=p.parse_args()
+    db=sqlite3.connect(args.db,timeout=30)
+    init(db)
+    try:
+        while True:
+            for symbol in SYMBOLS:
+                try: tick(db,symbol)
+                except Exception as e: print(symbol,type(e).__name__,flush=True)
+            if args.once: break
+            time.sleep(10)
+    finally: db.close()
+if __name__=="__main__": main()
