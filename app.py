@@ -154,11 +154,11 @@ for label,action in [("Başlat","START"),("Durdur","STOP"),("ACİL DURDUR","EMER
             db.control(action)
             st.rerun()
         except ValueError as e: st.error(str(e))
-@st.fragment(run_every=30)
+@st.fragment(run_every=10)
 def panel():
     with db.transaction() as c:
         mode,epoch,state,hb=db.read(c)
-        due=authorized and mode=="RUNNING" and time.time()-hb>=90
+        due=authorized and mode=="RUNNING" and time.time()-hb>=30
         if due:
             c.execute("UPDATE state SET heartbeat=? WHERE id=1",(time.time(),))
     if due:
@@ -314,7 +314,7 @@ with sqlite3.connect(fpath,timeout=30) as fc:
     if st.button("Futures durdur / acil durdur",disabled=not authorized):
         fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
         fc.execute("UPDATE futures_account SET halted=1")
-@st.fragment(run_every=30)
+@st.fragment(run_every=10)
 def futures_view():
     with sqlite3.connect(fpath,timeout=30) as fc:
         with db.transaction() as c:
@@ -325,7 +325,7 @@ def futures_view():
         fc.commit()
         claimed=False
         if authorized and global_mode=="RUNNING":
-            claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND active=1 AND last<?",(time.time(),time.time()-90)).rowcount==1
+            claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND active=1 AND last<?",(time.time(),time.time()-30)).rowcount==1
             fc.commit()
         if claimed:
             for symbol in SYMBOLS:
