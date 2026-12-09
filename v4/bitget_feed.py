@@ -1,4 +1,15 @@
-import json,time
+import json,time,threading
+_rate_lock=threading.Lock()
+_next_request=0.0
+
+def throttle():
+    global _next_request
+    with _rate_lock:
+        now=time.monotonic()
+        delay=max(0,_next_request-now)
+        _next_request=max(now,_next_request)+.2
+    if delay: time.sleep(delay)
+
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -7,12 +18,16 @@ def request(path,**params):
     url="https://api.bitget.com/api/v2/mix/market/"+path+"?"+urlencode({"productType":"USDT-FUTURES",**params})
     for attempt in range(3):
         try:
+            throttle()
             with urlopen(Request(url,headers={"Accept":"application/json","User-Agent":"AIONEX-Paper/1.0"}),timeout=5) as response:
                 j=json.load(response)
             break
         except HTTPError as e:
             if e.code not in (429,500,502,503,504) or attempt==2: raise
-            time.sleep(min(5,2**attempt))
+            retry=e.headers.get("Retry-After") if e.headers else None
+            try: delay=max(2**attempt,min(60,float(retry))) if retry else 2**attempt
+            except ValueError: delay=2**attempt
+            time.sleep(delay)
         except (URLError,TimeoutError):
             if attempt==2: raise
             time.sleep(2**attempt)
