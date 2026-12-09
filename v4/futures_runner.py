@@ -33,6 +33,8 @@ def init(db):
     CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS position_open_times(symbol TEXT PRIMARY KEY, opened REAL);
+    CREATE TABLE IF NOT EXISTS equity_peak(id INTEGER PRIMARY KEY, value REAL);
+    INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
 def tick(db,symbol):
@@ -102,7 +104,13 @@ def tick(db,symbol):
             if ts is None or time.time()-ts>180: return reject("stale portfolio mark")
             mark=b if side=="LONG" else a
             equity+=(1 if side=="LONG" else -1)*qty*(mark-entry)-qty*mark*(FEE+SLIP)
-        if equity<=0: return
+        if equity<=0: return reject("invalid equity")
+        peak_equity=max(equity,db.execute("SELECT value FROM equity_peak WHERE id=1").fetchone()[0])
+        db.execute("UPDATE equity_peak SET value=? WHERE id=1",(peak_equity,))
+        drawdown=1-equity/peak_equity
+        if drawdown>=.05:
+            db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
+            return reject("5 percent peak equity drawdown halt")
         if equity<=950:
             db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
             return
@@ -114,6 +122,8 @@ def tick(db,symbol):
         if sig not in ("LONG","SHORT"): return reject("no directional signal")
         # Higher-timeframe data is prefetched outside the database transaction.
         if not higher_ok: return reject("hourly trend not confirmed")
+        reference=float(closed[-1][4])
+        if abs((ask+bid)/2/reference-1)>.004: return reject("price moved too far from signal")
         recent=db.execute("SELECT ts FROM futures_trades WHERE symbol=? AND pnl<0 ORDER BY ts DESC LIMIT 1",(symbol,)).fetchone()
         if recent and time.time()-recent[0]<1800: return reject("30 minute loss cooldown")
         # Conservative directional concentration and adaptive sizing.
@@ -124,7 +134,7 @@ def tick(db,symbol):
         for result in recent_results:
             if result>=0: break
             streak+=1
-        size_factor=.5 if streak>=2 else 1.0
+        size_factor=.5 if streak>=2 or drawdown>=.025 else 1.0
         if streak>=3:
             latest=db.execute("SELECT MAX(ts) FROM futures_trades").fetchone()[0]
             if latest and time.time()-latest<3600: return reject("portfolio loss cooldown")
