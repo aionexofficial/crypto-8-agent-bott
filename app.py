@@ -169,6 +169,31 @@ def live_market_panel():
         st.error("Canlı piyasa verisi alınamadı: "+type(e).__name__+". Sahte fiyat gösterilmiyor.")
 live_market_panel()
 
+st.subheader("Canlı teknik analiz")
+chart_symbol=st.selectbox("Piyasa",LIVE_SYMBOLS,key="live_chart_symbol")
+chart_interval=st.selectbox("Mum aralığı",["5m","15m","1h","4h","1d"],key="live_chart_interval")
+@st.cache_data(ttl=30,show_spinner=False)
+def chart_data(symbol,interval):
+    return public_market_get("/fapi/v1/klines",symbol=symbol,interval=interval,limit=250)
+@st.fragment(run_every=30)
+def technical_chart():
+    try:
+        import pandas as pd
+        import altair as alt
+        raw=chart_data(chart_symbol,chart_interval)
+        frame=pd.DataFrame([{"UTC":pd.to_datetime(int(c[0]),unit="ms",utc=True),"Open":float(c[1]),"High":float(c[2]),"Low":float(c[3]),"Close":float(c[4]),"Volume":float(c[5])} for c in raw])
+        for n in (20,50,200):
+            frame[f"EMA{n}"]=frame.Close.ewm(span=n,adjust=False).mean()
+        base=alt.Chart(frame).encode(x=alt.X("UTC:T",title="UTC"),color=alt.condition("datum.Close >= datum.Open",alt.value("#58d6b1"),alt.value("#ef6464")))
+        wick=base.mark_rule().encode(y=alt.Y("Low:Q",scale=alt.Scale(zero=False)),y2="High:Q")
+        body=base.mark_bar(size=4).encode(y="Open:Q",y2="Close:Q",tooltip=["UTC:T","Open:Q","High:Q","Low:Q","Close:Q"])
+        ema=alt.Chart(frame).transform_fold(["EMA20","EMA50","EMA200"],as_=["EMA","Price"]).mark_line().encode(x="UTC:T",y=alt.Y("Price:Q",scale=alt.Scale(zero=False)),color="EMA:N")
+        st.altair_chart((wick+body+ema).properties(height=340).interactive(),use_container_width=True)
+        st.bar_chart(frame.set_index("UTC")["Volume"])
+        st.caption("Binance verisi • son mum henüz kapanmamış olabilir • EMA göstergeleri seçilen aralığa aittir")
+    except Exception as e: st.warning("Grafik verisi alınamadı: "+type(e).__name__)
+technical_chart()
+
 st.header("Binance Futures — LONG / SHORT")
 st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
 fpath=os.environ.get("AIONEX_DB","/tmp/aionex-futures.sqlite")
