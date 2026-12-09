@@ -1,4 +1,4 @@
-import sqlite3, argparse, json, math
+import sqlite3, argparse, json, math, statistics
 
 def report(db):
     rows=db.execute("SELECT ts,pnl FROM futures_trades ORDER BY ts,rowid").fetchall()
@@ -7,7 +7,19 @@ def report(db):
     equity=peak=1000.; drawdown=0.
     for p in pnls:
         equity+=p; peak=max(peak,equity); drawdown=max(drawdown,(peak-equity)/peak)
-    return {"closed_trades":len(pnls),"net_realized_pnl":sum(pnls),"win_rate":sum(p>0 for p in pnls)/len(pnls) if pnls else None,"profit_factor":gains/losses if losses else None,"expectancy_usdt":sum(pnls)/len(pnls) if pnls else None,"realized_drawdown_pct":100*drawdown,"gross_wins":gains,"gross_losses":losses}
+    daily={}
+    for ts,pnl in rows: daily[int(ts//86400)]=daily.get(int(ts//86400),0)+pnl
+    returns=[]
+    balance=1000.
+    if daily:
+        for day in range(min(daily),max(daily)+1):
+            p=daily.get(day,0)
+            if balance<=0: break
+            returns.append(p/balance)
+            balance+=p
+    sd=statistics.stdev(returns) if len(returns)>1 else 0
+    sharpe=math.sqrt(365)*statistics.mean(returns)/sd if sd else None
+    return {"daily_realized_sharpe_approx":sharpe,"recovery_factor_approx":sum(pnls)/(1000*drawdown) if drawdown else None,"closed_trades":len(pnls),"net_realized_pnl":sum(pnls),"win_rate":sum(p>0 for p in pnls)/len(pnls) if pnls else None,"profit_factor":gains/losses if losses else None,"expectancy_usdt":sum(pnls)/len(pnls) if pnls else None,"realized_drawdown_pct":100*drawdown,"gross_wins":gains,"gross_losses":losses}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(); p.add_argument("--db",default="paper_v4.sqlite"); a=p.parse_args()
