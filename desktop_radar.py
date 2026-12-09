@@ -6,7 +6,7 @@ class Radar(tk.Canvas):
         super().__init__(parent,bg="#0b1322",highlightthickness=0)
         self.inbox=queue.Queue(maxsize=1);self.rows=[];self.angle=0.;self.stamp=0;self.error="Veri bekleniyor"
         self.bind("<Destroy>",lambda e:setattr(self,"closed",True));self.closed=False
-        threading.Thread(target=self.feed,daemon=True).start();self.after(40,self.frame)
+        threading.Thread(target=self.feed,daemon=True).start();self.after(16,self.frame)
     def feed(self):
         while not self.closed:
             try:
@@ -27,7 +27,7 @@ class Radar(tk.Canvas):
         except queue.Empty:pass
         if self.winfo_ismapped():
             self.delete("all");w=self.winfo_width();h=self.winfo_height();r=max(10,min(w,h)*.37)
-            self.angle+=.018
+            self.angle+=.0072
             fresh=time.time()-self.stamp<60
             self.create_text(15,15,anchor="nw",fill="#e5edf7",text=f"BITGET FUTURES • {len(self.rows) if fresh else 0} güncel coin • "+("CANLI" if fresh else self.error or "Veri eski"))
             self.create_text(15,35,anchor="nw",fill="#91a4bc",text="Yeşil: yükseliş | Kırmızı: düşüş | Boyut: hacim | Konum: görsel düzen")
@@ -43,6 +43,6 @@ class Radar(tk.Canvas):
                     item=self.create_oval(x-s,y-s,x+s,y+s,fill=color,outline="")
                     self.tag_bind(item,"<Enter>",lambda e,t=f"{symbol} | {p:g} USDT | {c:+.2f}%":self.show_detail(t))
                     if z>.65 and s>5:self.create_text(x,y-s-8,text=symbol,fill="#b9c9dc",font=("Segoe UI",8))
-        self.after(40,self.frame)
+        self.after(16,self.frame)
     def show_detail(self,text):
         self.delete("detail");self.create_text(15,self.winfo_height()-20,anchor="w",fill="#ffffff",text=text,tags="detail")
