@@ -10,8 +10,17 @@ from reports import report
 import hmac
 from datetime import datetime, timezone
 from telegram_alerts import notify
-st.set_page_config(page_title="Kripto Masası V8",page_icon="🤖")
-st.title("🤖 8 Ajanlı Kripto Masası V10")
+st.set_page_config(page_title="AIONEX Trading Terminal",page_icon="📈",layout="wide")
+st.markdown("""<style>
+.stApp {background:#0b1220;color:#e5edf7}
+[data-testid="stMetric"] {background:#142033;border:1px solid #293b53;border-radius:14px;padding:14px}
+[data-testid="stMetricValue"] {color:#58d6b1}
+.stButton button {border-radius:10px;min-height:44px;width:100%}
+.block-container {padding-top:2rem;padding-bottom:3rem}
+@media(max-width:600px){.block-container{padding-left:1rem;padding-right:1rem}}
+</style>""",unsafe_allow_html=True)
+st.title("AIONEX | Trading Terminal V11")
+st.caption("PAPER TRADING • 8 AGENTS • FUTURES / ARBITRAGE / SOLANA")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
