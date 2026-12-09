@@ -20,6 +20,8 @@ jobs:
           python-version: '3.12'
       - name: Compile Python sources
         run: python -m compileall -q app.py pro_terminal.py v4
+      - name: Test adaptive learning
+        run: python -m unittest v4.test_adaptive
       - name: Test paper engine with deterministic market fixture
         run: |
           python - <<'PY'
