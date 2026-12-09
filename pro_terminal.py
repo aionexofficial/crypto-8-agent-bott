@@ -57,7 +57,31 @@ def terminal():
             color="#145b48" if pct>=0 else "#782b40"
             cells.append(f'<div style="background:{color};padding:8px;border-radius:3px;text-align:center">{html.escape(t["instId"].split("-")[0])}<br>{pct:+.2f}%</div>')
         st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:4px">'+''.join(cells)+'</div>',unsafe_allow_html=True)
+    st.markdown("**Market intelligence • BTC**")
+    if books and abs(now-int(books[0]["ts"]))<60000:
+        b=books[0]
+        bid=sum(float(x[1]) for x in b["bids"])
+        ask=sum(float(x[1]) for x in b["asks"])
+        if bid+ask>0 and b["bids"] and b["asks"]:
+            best_bid=float(b["bids"][0][0]); best_ask=float(b["asks"][0][0])
+            c1,c2=st.columns(2)
+            c1.metric("Order flow imbalance (depth)",f"{100*(bid-ask)/(bid+ask):+.2f}%")
+            if best_bid+best_ask>0: c2.metric("Spread",f"{20000*(best_ask-best_bid)/(best_ask+best_bid):.2f} bps")
+            st.progress(bid/(bid+ask),text="Alış derinliği / toplam derinlik")
+            st.caption("İlk 20 seviye • bekleyen emirler, gerçekleşmiş işlem değildir")
+    if ticks:
+        changes=[(t["instId"].split("-")[0],100*(float(t["last"])/float(t["open24h"])-1)) for t in ticks]
+        up=sum(p>0 for _,p in changes); down=sum(p<0 for _,p in changes)
+        c1,c2=st.columns(2)
+        c1.metric("Yükselen",up); c2.metric("Düşen",down)
+        st.progress(up/len(changes),text="Yükselen piyasa oranı")
+        with st.expander("Momentum sıralaması"):
+            st.dataframe(pd.DataFrame(sorted(changes,key=lambda x:abs(x[1]),reverse=True)[:30],columns=["Coin","24s %"]),hide_index=True)
     st.markdown("**Trade tape • Borsada gerçekleşen işlemler**")
     recent=[t for t in trades if abs(now-int(t["ts"]))<60000]
-    if recent: st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Kontrat":t["sz"]} for t in recent],hide_index=True)
+    if recent:
+        buys=sum(float(t["sz"]) for t in recent if t["side"]=="buy")
+        sells=sum(float(t["sz"]) for t in recent if t["side"]=="sell")
+        if buys+sells>0: st.progress(buys/(buys+sells),text="Son alınan işlemlerde alış hacmi oranı")
+        st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Kontrat":t["sz"]} for t in recent],hide_index=True)
     else: st.caption("Güncel işlem akışı yok")
