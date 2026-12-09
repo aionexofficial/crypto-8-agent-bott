@@ -50,7 +50,24 @@ def tick(db,symbol,allow_entry=True):
     closed=[c for c in candles if int(c[6])<now]
     fresh=len(closed)>=200 and now-int(closed[-1][6])<=360000
     decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":candle_error or "stale candles"}
+    from .market_context import regime,correlation,large_trades
+    closes=[float(c[4]) for c in closed] if fresh else []
+    decision["regime"]=regime(closes)
     sig=decision["decision"]
+    correlations={}
+    if sig in ("LONG","SHORT") and allow_entry:
+        for other,side in db.execute("SELECT symbol,side FROM futures_positions WHERE symbol!=?",(symbol,)).fetchall():
+            try:
+                rows=get("/fapi/v1/klines",symbol=other,interval="5m",limit=250)
+                lookup={int(c[0]):float(c[4]) for c in rows if int(c[6])<now}
+                pairs=[(float(c[4]),lookup[int(c[0])]) for c in closed if int(c[0]) in lookup][-60:]
+                corr=correlation([p[0] for p in pairs],[p[1] for p in pairs])
+                correlations[other]=corr if side==sig or corr is None else -corr
+            except Exception: correlations[other]=None
+        if os.environ.get("PAPER_EXCHANGE")=="bitget":
+            try: decision["large_trades"]=large_trades(bitget_feed.request("fills",symbol=symbol,limit=100))
+            except Exception: decision["large_trades"]={"imbalance":None}
+    decision["correlations"]=correlations
     higher_ok=False
     if sig in ("LONG","SHORT"):
         try:
@@ -152,6 +169,10 @@ def tick(db,symbol,allow_entry=True):
         if sig not in ("LONG","SHORT"): return reject("no directional signal")
         # Higher-timeframe data is prefetched outside the database transaction.
         if not higher_ok: return reject("hourly trend not confirmed")
+        if decision["regime"] not in (("BULL",) if sig=="LONG" else ("BEAR",)): return reject("market regime mismatch")
+        if any(v is None or v>.8 for v in correlations.values()): return reject("correlated portfolio risk")
+        imbalance=decision.get("large_trades",{}).get("imbalance")
+        if imbalance is not None and imbalance*(1 if sig=="LONG" else -1)<-.6: return reject("opposing large trade pressure")
         reference=float(closed[-1][4])
         if abs((ask+bid)/2/reference-1)>.004: return reject("price moved too far from signal")
         recent=db.execute("SELECT ts FROM futures_trades WHERE symbol=? AND pnl<0 ORDER BY ts DESC LIMIT 1",(symbol,)).fetchone()
