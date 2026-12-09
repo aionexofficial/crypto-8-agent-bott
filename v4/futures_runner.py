@@ -87,6 +87,12 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
     if not existing and allow_entry and sig in ("LONG","SHORT") and higher_ok and os.environ.get("PAPER_EXCHANGE")=="bitget":
         try: book=bitget_feed.request("merge-depth",symbol=symbol,limit="20")
         except Exception: pass
+    funding_rows=None
+    if existing and not quote_only and os.environ.get("PAPER_EXCHANGE")=="bitget":
+        try:
+            from .funding_feed import history
+            funding_rows=history(symbol)
+        except Exception as e: decision["funding_error"]=str(e)[:120]
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     now=int(time.time()*1000)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
@@ -109,16 +115,18 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
             age=time.time()-opened[0] if opened else 0
             from .margin import liquidation,funding
             meta=db.execute("SELECT leverage,funding_slot FROM margin_meta WHERE symbol=?",(symbol,)).fetchone()
-            slot=int(time.time()//28800)
-            # Explicit synthetic funding scenario, not actual exchange settlement.
-            if meta and slot>meta[1]:
-                cost=funding(side,qty,mark,.0001)*(slot-meta[1])
-                db.execute("INSERT OR IGNORE INTO position_risk VALUES(?,.01,0)",(symbol,))
-                cost=min(margin,cost)
-                db.execute("UPDATE position_risk SET funding=funding+? WHERE symbol=?",(cost,symbol))
-                margin-=cost
+            # Published rates, valued at the current paper mark (approximation).
+            if meta and opened and funding_rows is not None:
+                cursor=max(int(opened[0]*1000),meta[1] if meta[1]>1000000000000 else int(time.time()*1000))
+                for ts,rate in funding_rows:
+                    if not cursor<ts<=now: continue
+                    cost=min(margin,funding(side,qty,mark,rate))
+                    db.execute("INSERT OR IGNORE INTO position_risk VALUES(?,.01,0)",(symbol,))
+                    db.execute("UPDATE position_risk SET funding=funding+? WHERE symbol=?",(cost,symbol))
+                    margin-=cost
+                    cursor=ts
                 db.execute("UPDATE futures_positions SET margin=? WHERE symbol=?",(margin,symbol))
-                db.execute("UPDATE margin_meta SET funding_slot=? WHERE symbol=?",(slot,symbol))
+                db.execute("UPDATE margin_meta SET funding_slot=? WHERE symbol=?",(cursor,symbol))
             reason=exit_decision(side,entry,mark,peak,sig if age>=300 else "WAIT")
             risk=db.execute("SELECT stop,funding FROM position_risk WHERE symbol=?",(symbol,)).fetchone()
             if risk and reason in ("HOLD","STOP"):
@@ -250,7 +258,7 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
         stop=atr_stop(closed)
         db.execute("INSERT OR REPLACE INTO position_risk VALUES(?,?,0)",(symbol,stop))
         decision["atr_stop"]=stop
-        db.execute("INSERT OR REPLACE INTO margin_meta VALUES(?,?,?)",(symbol,lev,int(time.time()//28800)))
+        db.execute("INSERT OR REPLACE INTO margin_meta VALUES(?,?,?)",(symbol,lev,int(time.time()*1000)))
         decision["leverage"]=lev
         db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
         decision["execution"]="OPEN_"+sig
