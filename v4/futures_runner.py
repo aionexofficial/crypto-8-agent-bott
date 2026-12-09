@@ -88,7 +88,7 @@ def tick(db,symbol):
             db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
             return
         if halted or sig=="WAIT" or loss>=.03*equity or (ask-bid)/bid>.002: return
-        margin=min(10,equity*.01,max(0,equity*.05-exposure))
+        margin=min(100,equity*.10,max(0,equity*.30-exposure))
         if margin<=0 or cash<margin*(1+FEE): return
         d=1 if sig=="LONG" else -1
         entry=(ask if d==1 else bid)*(1+d*SLIP)
