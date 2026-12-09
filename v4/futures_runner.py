@@ -47,6 +47,17 @@ def tick(db,symbol):
     fresh=len(closed)>=200 and now-int(closed[-1][6])<=360000
     decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":candle_error or "stale candles"}
     sig=decision["decision"]
+    higher_ok=False
+    if sig in ("LONG","SHORT"):
+        try:
+            from .futures_signal import ema
+            hourly=get("/fapi/v1/klines",symbol=symbol,interval="1h",limit=100)
+            h=[float(c[4]) for c in hourly if int(c[6])<int(time.time()*1000)]
+            if len(h)>=60 and int(time.time()*1000)-int(hourly[-1][6])<7200000:
+                fast,slow=ema(h,20),ema(h,50)
+                higher_ok=(h[-1]>fast>slow if sig=="LONG" else h[-1]<fast<slow)
+        except Exception:
+            higher_ok=False
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     now=int(time.time()*1000)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
@@ -99,6 +110,12 @@ def tick(db,symbol):
         if sig=="WAIT": return reject("no consensus")
         if loss>=.03*equity: return reject("daily loss limit")
         if (ask-bid)/bid>.002: return reject("spread too wide")
+        # Confirm direction on independently closed hourly candles before entry.
+        if sig not in ("LONG","SHORT"): return reject("no directional signal")
+        # Higher-timeframe data is prefetched outside the database transaction.
+        if not higher_ok: return reject("hourly trend not confirmed")
+        recent=db.execute("SELECT ts FROM futures_trades WHERE symbol=? AND pnl<0 ORDER BY ts DESC LIMIT 1",(symbol,)).fetchone()
+        if recent and time.time()-recent[0]<1800: return reject("30 minute loss cooldown")
         margin=min(100,equity*.10,max(0,equity*.30-exposure))
         if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
         d=1 if sig=="LONG" else -1
