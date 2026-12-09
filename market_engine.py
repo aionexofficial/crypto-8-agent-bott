@@ -48,6 +48,7 @@ def scan_exchanges():
             try:
                 q = future.result()
                 if q["bid"] > 0 and q["ask"] > 0:
+                    q["received_at"]=time.time()
                     quotes.append(q)
             except Exception as exc:
                 errors.append(f"{fn.__name__} {symbol}: {str(exc)[:100]}")
@@ -130,34 +131,37 @@ def fill(levels,qty,buy):
     raise ValueError("Yetersiz derinlik")
 
 def plan(state,quotes):
+    now=time.time()
+    quotes=[q for q in quotes if 0<=now-q.get("received_at",0)<=15 and 0<q["bid"]<=q["ask"] and all(math.isfinite(q[k]) for k in ("bid","ask","bid_qty","ask_qty"))]
     marks={q["venue"]+"|"+q["symbol"]:q["bid"] for q in quotes}
-    if len(marks)!=len(VENUES)*len(SYMBOLS):
-        return None,"Eksik fiyat; işlem yok"
     if not state["inventory"]:
+        if len(marks)!=len(VENUES)*len(SYMBOLS): return None,"İlk envanter için tam fiyat seti gerekli"
         state["inventory"]={k:(500/len(marks))/p for k,p in marks.items()}
-    equity=sum(state["cash"].values())+sum(q*marks[k] for k,q in state["inventory"].items())
-    for op in compare(quotes)[:1]:
-        if op["Illustrative net %"]<=0:
-            return None,"Komisyon sonrası fark yok"
+    # Missing marks must not inflate risk budget; use cash plus marked inventory only.
+    equity=sum(state["cash"].values())+sum(q*marks[k] for k,q in state["inventory"].items() if k in marks)
+    reasons=[]
+    for op in compare(quotes)[:5]:
+        if op["Illustrative net %"]<=0: break
         buy,sell,symbol=op["Buy"],op["Sell"],op["Pair"]
         bk,sk=buy+"|"+symbol,sell+"|"+symbol
-        started=time.monotonic()
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            a=pool.submit(depth,buy,symbol)
-            b=pool.submit(depth,sell,symbol)
-            asks,bids=a.result()["asks"],b.result()["bids"]
-        if time.monotonic()-started>3:
-            return None,"Defter gecikmesi"
-        best=min(float(x[0]) for x in asks if float(x[1])>0)
-        budget=min(10.,equity*.01,state["cash"][buy])
-        qty=min(budget/(best*(1+FEE)*(1+MAX_SLIPPAGE)),state["inventory"][sk])
-        if qty<=0:
-            return None,"Sanal envanter yetersiz"
-        cost,sl1=fill(asks,qty,True)
-        proceeds,sl2=fill(bids,qty,False)
-        paid,received=cost*(1+FEE),proceeds*(1-FEE)
-        pnl=received-paid
-        if not all(map(math.isfinite,[paid,received,pnl,qty,sl1,sl2])) or max(sl1,sl2)>MAX_SLIPPAGE or paid>budget or pnl<=0:
-            return None,"Risk kontrolü reddetti"
-        return dict(buy=buy,sell=sell,symbol=symbol,bk=bk,sk=sk,qty=qty,paid=paid,received=received,pnl=pnl,slippage=max(sl1,sl2)),"Varsayımsal dolum"
-    return None,"Fiyat farkı yok"
+        if bk not in state["inventory"] or state["inventory"].get(sk,0)<=0: continue
+        try:
+            started=time.monotonic()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a=pool.submit(depth,buy,symbol)
+                b=pool.submit(depth,sell,symbol)
+                asks,bids=a.result()["asks"],b.result()["bids"]
+            if time.monotonic()-started>3: raise ValueError("Defter gecikmesi")
+            best=min(float(x[0]) for x in asks if float(x[1])>0)
+            budget=min(10.,equity*.01,state["cash"].get(buy,0))
+            qty=min(budget/(best*(1+FEE)*(1+MAX_SLIPPAGE)),state["inventory"][sk])
+            if qty<=0: raise ValueError("Sanal envanter yetersiz")
+            cost,sl1=fill(asks,qty,True)
+            proceeds,sl2=fill(bids,qty,False)
+            paid,received=cost*(1+FEE),proceeds*(1-FEE)
+            pnl=received-paid
+            if not all(map(math.isfinite,[paid,received,pnl,qty,sl1,sl2])) or max(sl1,sl2)>MAX_SLIPPAGE or paid>budget or pnl<paid*.001:
+                raise ValueError("Risk veya minimum net fark kontrolü")
+            return dict(buy=buy,sell=sell,symbol=symbol,bk=bk,sk=sk,qty=qty,paid=paid,received=received,pnl=pnl,slippage=max(sl1,sl2)),"Varsayımsal eş zamanlı dolum"
+        except Exception as e: reasons.append(str(e)[:100])
+    return None,"; ".join(reasons) or "Uygun net fiyat farkı yok"
