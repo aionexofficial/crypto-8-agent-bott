@@ -11,6 +11,13 @@ def get(path, **params):
     with urlopen("https://fapi.binance.com"+path+"?"+urlencode(params),timeout=10) as r:
         return json.load(r)
 
+def universe(limit=30):
+    info=get("/fapi/v1/exchangeInfo")
+    allowed={x["symbol"] for x in info["symbols"] if x.get("status")=="TRADING" and x.get("contractType")=="PERPETUAL" and x.get("quoteAsset")=="USDT"}
+    rows=get("/fapi/v1/ticker/24hr")
+    ranked=sorted((x for x in rows if x["symbol"] in allowed and float(x["quoteVolume"])>0),key=lambda x:float(x["quoteVolume"]),reverse=True)
+    return tuple(x["symbol"] for x in ranked[:limit]) or SYMBOLS
+
 def init(db):
     db.executescript("""
     CREATE TABLE IF NOT EXISTS futures_account(id INTEGER PRIMARY KEY,cash REAL,halted INTEGER);
@@ -26,10 +33,11 @@ def tick(db,symbol):
     candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
     now=int(time.time()*1000)
     closed=[c for c in candles if int(c[6])<now]
-    if len(closed)<200 or now-int(closed[-1][6])>360000: return
-    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed])
+    fresh=len(closed)>=200 and now-int(closed[-1][6])<=360000
+    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":"stale candles"}
     sig=decision["decision"]
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
+    now=int(time.time()*1000)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
     if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: return
     with db:
@@ -52,6 +60,7 @@ def tick(db,symbol):
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
                 db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee))
             return
+        if not fresh: return
         seen=db.execute("SELECT candle FROM futures_seen WHERE symbol=?",(symbol,)).fetchone()
         candle=int(closed[-1][0])
         if seen and seen[0]==candle: return
@@ -83,9 +92,16 @@ def main():
     args=p.parse_args()
     db=sqlite3.connect(args.db,timeout=30)
     init(db)
+    symbols=SYMBOLS
+    refresh=0
     try:
         while True:
-            for symbol in SYMBOLS:
+            if time.monotonic()>=refresh:
+                try: symbols=universe()
+                except Exception as e: print("universe",type(e).__name__,flush=True)
+                refresh=time.monotonic()+900
+            active=[x[0] for x in db.execute("SELECT symbol FROM futures_positions")]
+            for symbol in dict.fromkeys([*active,*symbols]):
                 try:
                     tick(db,symbol)
                     status="cycle completed"
