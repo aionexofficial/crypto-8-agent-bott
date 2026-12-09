@@ -141,6 +141,34 @@ if authorized and "stress_results" in st.session_state:
 # Integrated paper futures, sharing the existing administrator gate.
 import sqlite3
 from v4.futures_runner import init as futures_init, tick as futures_tick, SYMBOLS
+
+from v4.futures_runner import get as public_market_get, SYMBOLS as LIVE_SYMBOLS
+from v4.futures_signal import signal as live_signal
+@st.cache_data(ttl=30,show_spinner=False)
+def live_market_snapshot():
+    tickers=public_market_get("/fapi/v1/ticker/24hr")
+    indexed={t["symbol"]:t for t in tickers}
+    rows=[]
+    for symbol in LIVE_SYMBOLS:
+        t=indexed[symbol]
+        candles=public_market_get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
+        closed=[c for c in candles if int(c[6])<int(time.time()*1000)]
+        fresh=len(closed)>=200 and time.time()*1000-int(closed[-1][6])<360000
+        rows.append({"Piyasa":symbol,"Fiyat USDT":float(t["lastPrice"]),"24s %":float(t["priceChangePercent"]),"24s hacim USDT":float(t["quoteVolume"]),"Sinyal":live_signal([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else "VERİ YOK","UTC":datetime.fromtimestamp(int(t["closeTime"])/1000,timezone.utc).isoformat()})
+    return rows
+@st.fragment(run_every=30)
+def live_market_panel():
+    st.subheader("Canlı Binance Futures piyasası")
+    try:
+        rows=live_market_snapshot()
+        for row in rows:
+            st.metric(row["Piyasa"],f'{row["Fiyat USDT"]:,.4f}',f'{row["24s %"]:+.2f}%')
+        st.dataframe(rows,hide_index=True,use_container_width=True)
+        st.caption("Binance public USD-M • 30 saniyelik yenileme hedefi • sinyaller kapanmış 5 dakikalık mumlardan")
+    except Exception as e:
+        st.error("Canlı piyasa verisi alınamadı: "+type(e).__name__+". Sahte fiyat gösterilmiyor.")
+live_market_panel()
+
 st.header("Binance Futures — LONG / SHORT")
 st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
 fpath=os.environ.get("AIONEX_DB","/tmp/aionex-futures.sqlite")
