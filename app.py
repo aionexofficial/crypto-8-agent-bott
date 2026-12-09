@@ -261,7 +261,8 @@ def live_market_snapshot():
     indexed={t["symbol"]:t for t in tickers}
     rows=[]
     for symbol in LIVE_SYMBOLS:
-        t=indexed[symbol]
+        t=indexed.get(symbol)
+        if not t or abs(time.time()*1000-int(t["closeTime"]))>60000: continue
         candles=public_market_get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
         closed=[c for c in candles if int(c[6])<int(time.time()*1000)]
         fresh=len(closed)>=200 and time.time()*1000-int(closed[-1][6])<360000
@@ -269,15 +270,16 @@ def live_market_snapshot():
     return rows
 @st.fragment(run_every=30)
 def live_market_panel():
-    st.subheader("Canlı Binance Futures piyasası")
+    st.subheader("Canlı Bitget Futures piyasası")
     try:
         rows=live_market_snapshot()
+        if not rows: st.warning("Güncel ticker bulunamadı")
         for row in rows:
             st.metric(row["Piyasa"],f'{row["Fiyat USDT"]:,.4f}',f'{row["24s %"]:+.2f}%')
         st.dataframe(rows,hide_index=True,use_container_width=True)
-        st.caption("Binance public USD-M • 30 saniyelik yenileme hedefi • sinyaller kapanmış 5 dakikalık mumlardan")
+        st.caption("Bitget public USDT Futures • 30 saniyelik yenileme hedefi • sinyaller kapanmış 5 dakikalık mumlardan")
     except Exception as e:
-        st.error("Canlı piyasa verisi alınamadı: "+type(e).__name__+". Sahte fiyat gösterilmiyor.")
+        st.error("Canlı piyasa verisi alınamadı: "+type(e).__name__+" — "+str(e)[:160]+". Sahte fiyat gösterilmiyor.")
 live_market_panel()
 
 st.subheader("Canlı teknik analiz")
@@ -301,7 +303,7 @@ def technical_chart():
         ema=alt.Chart(frame).transform_fold(["EMA20","EMA50","EMA200"],as_=["EMA","Price"]).mark_line().encode(x="UTC:T",y=alt.Y("Price:Q",scale=alt.Scale(zero=False)),color="EMA:N")
         st.altair_chart((wick+body+ema).properties(height=340).interactive(),use_container_width=True)
         st.bar_chart(frame.set_index("UTC")["Volume"])
-        st.caption("Binance verisi • son mum henüz kapanmamış olabilir • EMA göstergeleri seçilen aralığa aittir")
+        st.caption("Bitget verisi • kapanmış mumlar • EMA göstergeleri seçilen aralığa aittir")
     except Exception as e: st.warning("Grafik verisi alınamadı: "+type(e).__name__)
 technical_chart()
 
