@@ -79,6 +79,8 @@ radar_tab=ttk.Frame(tabs);tabs.add(radar_tab,text="Canlı 3D Radar")
 radar=Radar(radar_tab);radar.pack(fill="both",expand=True)
 from desktop_live import LivePanel
 live=LivePanel(tabs);tabs.add(live,text="Canlı fiyat / Emir defteri")
+from desktop_events import Events
+events=Events(tabs);tabs.add(events,text="Balina / Likidasyon")
 history=ttk.Treeview(trades,columns=("Borsa","Coin","Çıkış","Net K/Z"),show="headings")
 for col in history["columns"]:history.heading(col,text=col)
 history.pack(fill="both",expand=True)
