@@ -53,7 +53,7 @@ jobs:
           import os,time
           from v4.futures_runner import get
           healthy=[]
-          for venue in ('binance','okx'):
+          for venue in ('binance','okx','bitget'):
               os.environ['PAPER_EXCHANGE']=venue
               try:
                   rows=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
