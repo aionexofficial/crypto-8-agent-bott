@@ -33,6 +33,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS position_open_times(symbol TEXT PRIMARY KEY, opened REAL);
+    CREATE TABLE IF NOT EXISTS margin_meta(symbol TEXT PRIMARY KEY, leverage INTEGER, funding_slot INTEGER);
     CREATE TABLE IF NOT EXISTS partial_profit(symbol TEXT PRIMARY KEY, realized REAL);
     CREATE TABLE IF NOT EXISTS equity_peak(id INTEGER PRIMARY KEY, value REAL);
     INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
@@ -80,7 +81,17 @@ def tick(db,symbol,allow_entry=True):
             if opened is None:
                 db.execute("INSERT INTO position_open_times VALUES(?,?)",(symbol,time.time()))
             age=time.time()-opened[0] if opened else 0
+            from .margin import liquidation,funding
+            meta=db.execute("SELECT leverage,funding_slot FROM margin_meta WHERE symbol=?",(symbol,)).fetchone()
+            slot=int(time.time()//28800)
+            # Explicit synthetic funding scenario, not actual exchange settlement.
+            if meta and slot>meta[1]:
+                cost=funding(side,qty,mark,.0001)*(slot-meta[1])
+                margin-=cost
+                db.execute("UPDATE futures_positions SET margin=? WHERE symbol=?",(margin,symbol))
+                db.execute("UPDATE margin_meta SET funding_slot=? WHERE symbol=?",(slot,symbol))
             reason=exit_decision(side,entry,mark,peak,sig if age>=300 else "WAIT")
+            if liquidation(side,entry,qty,margin,mark): reason="LIQUIDATION"
             db.execute("UPDATE futures_positions SET peak=? WHERE symbol=?",(peak,symbol))
             partial=db.execute("SELECT realized FROM partial_profit WHERE symbol=?",(symbol,)).fetchone()
             gain=d*(mark-entry)/entry
@@ -99,7 +110,9 @@ def tick(db,symbol,allow_entry=True):
             if reason not in ("HOLD","INVALID"):
                 fill=mark*(1-d*SLIP)
                 pnl=d*qty*(fill-entry)-qty*fill*FEE
+                pnl=max(-margin,pnl)
                 db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin+pnl,))
+                db.execute("DELETE FROM margin_meta WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM position_open_times WHERE symbol=?",(symbol,))
                 db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee+(partial[0] if partial else 0)))
@@ -164,8 +177,18 @@ def tick(db,symbol,allow_entry=True):
         if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
         d=1 if sig=="LONG" else -1
         entry=(ask if d==1 else bid)*(1+d*SLIP)
-        qty=margin/entry
-        fee=margin*FEE
+        from .margin import leverage
+        lev=leverage([float(c[4]) for c in closed],decision.get("score",0))
+        # Keep notional exposure within existing 100 USDT / 30% risk limits.
+        notional=margin
+        margin=notional/lev
+        qty=notional/entry
+        fee=notional*FEE
+        gross=db.execute("SELECT COALESCE(SUM(qty*entry),0) FROM futures_positions").fetchone()[0]
+        if gross+notional>equity*.30 or cash<margin+fee: return reject("notional exposure limit")
+        db.execute("INSERT OR REPLACE INTO margin_meta VALUES(?,?,?)",(symbol,lev,int(time.time()//28800)))
+        decision["leverage"]=lev
+        db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
         db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
         db.execute("DELETE FROM partial_profit WHERE symbol=?",(symbol,))
         db.execute("INSERT INTO futures_positions VALUES(?,?,?,?,?,?,?)",(symbol,sig,entry,qty,margin,entry,fee))
