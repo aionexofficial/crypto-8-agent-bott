@@ -2,7 +2,7 @@
 import json, sqlite3, time, math, argparse
 from urllib.request import urlopen
 from urllib.parse import urlencode
-from .futures_signal import signal, exit_decision
+from .futures_signal import signal, exit_decision, consensus
 
 SYMBOLS=("BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT")
 FEE=.0006
@@ -17,6 +17,7 @@ def init(db):
     INSERT OR IGNORE INTO futures_account VALUES(1,1000,0);
     CREATE TABLE IF NOT EXISTS futures_positions(symbol TEXT PRIMARY KEY,side TEXT,entry REAL,qty REAL,margin REAL,peak REAL,fee REAL);
     CREATE TABLE IF NOT EXISTS futures_trades(ts REAL,symbol TEXT,side TEXT,reason TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
 def tick(db,symbol):
@@ -24,12 +25,14 @@ def tick(db,symbol):
     now=int(time.time()*1000)
     closed=[c for c in candles if int(c[6])<now]
     if len(closed)<200 or now-int(closed[-1][6])>360000: return
-    sig=signal([float(c[4]) for c in closed],[float(c[5]) for c in closed])
+    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed])
+    sig=decision["decision"]
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
     if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: return
     with db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
         cash,halted=db.execute("SELECT cash,halted FROM futures_account").fetchone()
         pos=db.execute("SELECT side,entry,qty,margin,peak,fee FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
         if pos:
