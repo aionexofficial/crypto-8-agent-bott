@@ -268,6 +268,8 @@ def main():
     symbols=SYMBOLS
     refresh=0
     offset=0
+    ranked=[]
+    next_rank=0
     next_backup=0
     try:
         while True:
@@ -276,8 +278,12 @@ def main():
                 except Exception as e: print("universe",type(e).__name__,flush=True)
                 refresh=time.monotonic()+900
             active=[x[0] for x in db.execute("SELECT symbol FROM futures_positions")]
-            batch=[symbols[(offset+i)%len(symbols)] for i in range(min(20,len(symbols)))] if symbols else []
-            offset=(offset+len(batch))%len(symbols) if symbols else 0
+            from .opportunity import batch as choose_batch,bitget_rank
+            if venue=="bitget" and time.monotonic()>=next_rank:
+                try: ranked=bitget_rank()
+                except Exception: ranked=[]
+                next_rank=time.monotonic()+60
+            batch,offset=choose_batch(symbols,ranked,offset)
             for symbol in dict.fromkeys([*active,*batch]):
                 try:
                     tick(db,symbol)
