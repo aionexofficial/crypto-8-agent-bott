@@ -30,4 +30,9 @@ def batch(symbols,ranked,offset,size=20):
     rotation=[symbols[(offset+i)%len(symbols)] for i in range(count)]
     allowed=set(symbols)
     priority=[s for s,_ in ranked if s in allowed and s not in rotation]
-    return (rotation+priority)[:size],(offset+count)%len(symbols)
+    chosen=list(dict.fromkeys(rotation+priority))[:size]
+    for i in range(len(symbols)):
+        if len(chosen)>=size: break
+        symbol=symbols[(offset+count+i)%len(symbols)]
+        if symbol not in chosen: chosen.append(symbol)
+    return chosen,(offset+count)%len(symbols)
