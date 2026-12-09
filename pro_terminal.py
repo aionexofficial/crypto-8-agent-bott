@@ -67,6 +67,8 @@ def snapshot():
 
 @st.fragment(run_every=3)
 def terminal():
+    st.markdown("### AIONEX / LIVE COMMAND")
+    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
     quality=st.selectbox("3D grafik kalitesi",["Ultra HD","Dengeli","Mobil hafif"],key="aionex_3d_quality")
     height={"Ultra HD":680,"Dengeli":480,"Mobil hafif":360}[quality]
     ratio={"Ultra HD":2,"Dengeli":1.5,"Mobil hafif":1}[quality]
@@ -84,152 +86,173 @@ def terminal():
         t=next((x for x in ticks if x["instId"]==coin+"-USDT-SWAP"),None)
         if t: col.metric(coin,t["last"],f'{(float(t["last"])/float(t["open24h"])-1)*100:+.2f}%')
         else: col.metric(coin,"—")
-    left,right=st.columns([2,1])
-    with left:
-        st.markdown("**BTC • 1M / Fiyat akışı**")
-        if candles and abs(now-int(candles[0][0]))<120000:
-            df=pd.DataFrame([{"UTC":pd.to_datetime(int(c[0]),unit="ms",utc=True),"Fiyat":float(c[4]),"Hacim":float(c[5])} for c in reversed(candles)])
-            st.line_chart(df,x="UTC",y="Fiyat")
-            st.bar_chart(df,x="UTC",y="Hacim")
-        else: st.caption("Mum verisi yok")
-    with right:
-        st.markdown("**Emir defteri • BTC**")
+    up=sum(float(t["last"])>float(t["open24h"]) for t in ticks)
+    down=sum(float(t["last"])<float(t["open24h"]) for t in ticks)
+    recent=[t for t in trades if abs(now-int(t["ts"]))<60000]
+    liq_status="Bağlantı bekleniyor"
+    if page=="Ajanlar":
+        try:
+            lock,events,status=liquidation_feed()
+            with lock: liq_status="Abonelik açık" if status["connected"] else "Bağlantı bekleniyor"
+        except Exception: pass
+    if page=="Grafikler":
+        left,right=st.columns([2,1])
+        with left:
+            st.markdown("**BTC • 1M / Fiyat akışı**")
+            if candles and abs(now-int(candles[0][0]))<120000:
+                df=pd.DataFrame([{"UTC":pd.to_datetime(int(c[0]),unit="ms",utc=True),"Fiyat":float(c[4]),"Hacim":float(c[5])} for c in reversed(candles)])
+                st.line_chart(df,x="UTC",y="Fiyat")
+                st.bar_chart(df,x="UTC",y="Hacim")
+            else: st.caption("Mum verisi yok")
+        with right:
+            st.markdown("**Emir defteri • BTC**")
+            if books and abs(now-int(books[0]["ts"]))<60000:
+                b=books[0]
+                for side,label in [("asks","Satış"),("bids","Alış")]:
+                    st.caption(label+" • baz coin")
+                    st.dataframe(pd.DataFrame([{"Fiyat":float(x[0]),"Miktar":float(x[1])} for x in b[side][:10]]),hide_index=True)
+            else: st.caption("Güncel emir defteri yok")
+
+    if page=="Piyasa":
+        st.markdown("**Piyasa ısı haritası • 24 saat**")
+        if ticks:
+            rows=sorted(ticks,key=lambda t:float(t.get("volCcy24h") or 0)*float(t["last"]),reverse=True)[:48]
+            import html
+            cells=[]
+            for t in rows:
+                pct=(float(t["last"])/float(t["open24h"])-1)*100
+                color="#145b48" if pct>=0 else "#782b40"
+                cells.append(f'<div style="background:{color};padding:8px;border-radius:3px;text-align:center">{html.escape(t["instId"].split("-")[0])}<br>{pct:+.2f}%</div>')
+            st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:4px">'+''.join(cells)+'</div>',unsafe_allow_html=True)
+
+    if page=="Emir akışı":
+        st.markdown("**Market intelligence • BTC**")
         if books and abs(now-int(books[0]["ts"]))<60000:
             b=books[0]
-            for side,label in [("asks","Satış"),("bids","Alış")]:
-                st.caption(label+" • baz coin")
-                st.dataframe(pd.DataFrame([{"Fiyat":float(x[0]),"Miktar":float(x[1])} for x in b[side][:10]]),hide_index=True)
-        else: st.caption("Güncel emir defteri yok")
-    st.markdown("**Piyasa ısı haritası • 24 saat**")
-    if ticks:
-        rows=sorted(ticks,key=lambda t:float(t.get("volCcy24h") or 0)*float(t["last"]),reverse=True)[:48]
-        import html
-        cells=[]
-        for t in rows:
-            pct=(float(t["last"])/float(t["open24h"])-1)*100
-            color="#145b48" if pct>=0 else "#782b40"
-            cells.append(f'<div style="background:{color};padding:8px;border-radius:3px;text-align:center">{html.escape(t["instId"].split("-")[0])}<br>{pct:+.2f}%</div>')
-        st.markdown('<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:4px">'+''.join(cells)+'</div>',unsafe_allow_html=True)
-    st.markdown("**Market intelligence • BTC**")
-    if books and abs(now-int(books[0]["ts"]))<60000:
-        b=books[0]
-        bid=sum(float(x[1]) for x in b["bids"])
-        ask=sum(float(x[1]) for x in b["asks"])
-        if bid+ask>0 and b["bids"] and b["asks"]:
-            best_bid=float(b["bids"][0][0]); best_ask=float(b["asks"][0][0])
+            bid=sum(float(x[1]) for x in b["bids"])
+            ask=sum(float(x[1]) for x in b["asks"])
+            if bid+ask>0 and b["bids"] and b["asks"]:
+                best_bid=float(b["bids"][0][0]); best_ask=float(b["asks"][0][0])
+                c1,c2=st.columns(2)
+                c1.metric("Order flow imbalance (depth)",f"{100*(bid-ask)/(bid+ask):+.2f}%")
+                if best_bid+best_ask>0: c2.metric("Spread",f"{20000*(best_ask-best_bid)/(best_ask+best_bid):.2f} bps")
+                st.progress(bid/(bid+ask),text="Alış derinliği / toplam derinlik")
+                st.caption("İlk 20 seviye • bekleyen emirler, gerçekleşmiş işlem değildir")
+        if ticks:
+            changes=[(t["instId"].split("-")[0],100*(float(t["last"])/float(t["open24h"])-1)) for t in ticks]
+            up=sum(p>0 for _,p in changes); down=sum(p<0 for _,p in changes)
             c1,c2=st.columns(2)
-            c1.metric("Order flow imbalance (depth)",f"{100*(bid-ask)/(bid+ask):+.2f}%")
-            if best_bid+best_ask>0: c2.metric("Spread",f"{20000*(best_ask-best_bid)/(best_ask+best_bid):.2f} bps")
-            st.progress(bid/(bid+ask),text="Alış derinliği / toplam derinlik")
-            st.caption("İlk 20 seviye • bekleyen emirler, gerçekleşmiş işlem değildir")
-    if ticks:
-        changes=[(t["instId"].split("-")[0],100*(float(t["last"])/float(t["open24h"])-1)) for t in ticks]
-        up=sum(p>0 for _,p in changes); down=sum(p<0 for _,p in changes)
-        c1,c2=st.columns(2)
-        c1.metric("Yükselen",up); c2.metric("Düşen",down)
-        st.progress(up/len(changes),text="Yükselen piyasa oranı")
-        with st.expander("Momentum sıralaması"):
-            st.dataframe(pd.DataFrame(sorted(changes,key=lambda x:abs(x[1]),reverse=True)[:30],columns=["Coin","24s %"]),hide_index=True)
-    st.markdown("**Trade tape • Borsada gerçekleşen işlemler**")
-    recent=[t for t in trades if abs(now-int(t["ts"]))<60000]
-    if recent:
-        buys=sum(float(t["sz"]) for t in recent if t["side"]=="buy")
-        sells=sum(float(t["sz"]) for t in recent if t["side"]=="sell")
-        if buys+sells>0: st.progress(buys/(buys+sells),text="Son alınan işlemlerde alış hacmi oranı")
-        st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Baz coin":t["sz"]} for t in recent],hide_index=True)
-    else: st.caption("Güncel işlem akışı yok")
+            c1.metric("Yükselen",up); c2.metric("Düşen",down)
+            st.progress(up/len(changes),text="Yükselen piyasa oranı")
+            with st.expander("Momentum sıralaması"):
+                st.dataframe(pd.DataFrame(sorted(changes,key=lambda x:abs(x[1]),reverse=True)[:30],columns=["Coin","24s %"]),hide_index=True)
+        st.markdown("**Trade tape • Borsada gerçekleşen işlemler**")
+        recent=[t for t in trades if abs(now-int(t["ts"]))<60000]
+        if recent:
+            buys=sum(float(t["sz"]) for t in recent if t["side"]=="buy")
+            sells=sum(float(t["sz"]) for t in recent if t["side"]=="sell")
+            if buys+sells>0: st.progress(buys/(buys+sells),text="Son alınan işlemlerde alış hacmi oranı")
+            st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Baz coin":t["sz"]} for t in recent],hide_index=True)
+        else: st.caption("Güncel işlem akışı yok")
 
-    st.markdown("**Fırsat radarı • momentum ve likidite**")
-    if ticks:
-        import altair as alt
-        import math
-        radar=[]
-        for t in ticks:
-            try:
-                p=float(t["last"]); o=float(t["open24h"]); v=float(t.get("volCcy24h") or 0)*p
-                change=100*(p/o-1)
-                if p>0 and v>0 and math.isfinite(change) and math.isfinite(v):
-                    radar.append({"Coin":t["instId"].split("-")[0],"Momentum":change,"Hacim":v,"Puan":min(100,abs(change)*3+math.log10(max(v,1))*5)})
-            except (ValueError,TypeError,KeyError,ZeroDivisionError): continue
-        if radar:
-            df=pd.DataFrame(radar).sort_values("Puan",ascending=False).head(80)
-            st.altair_chart(alt.Chart(df).mark_circle(opacity=.75).encode(x="Momentum:Q",y=alt.Y("Hacim:Q",scale=alt.Scale(type="log")),size="Puan:Q",color=alt.condition("datum.Momentum >= 0",alt.value("#52d6a0"),alt.value("#ef6464")),tooltip=["Coin","Momentum","Hacim","Puan"]).properties(height=260).interactive(),use_container_width=True)
-            st.caption("Puan, mutlak 24 saatlik hareket ve yaklaşık USDT hacminden hesaplanır; işlem sinyali veya başarı olasılığı değildir.")
-    st.markdown("**3D Neural Market Radar**")
-    if ticks:
-        try:
-            import plotly.graph_objects as go
+
+    if page=="Radar":
+        st.markdown("**Fırsat radarı • momentum ve likidite**")
+        if ticks:
+            import altair as alt
             import math
-            points=[]
+            radar=[]
             for t in ticks:
-                p=float(t["last"]); o=float(t["open24h"])
-                v=float(t.get("volCcy24h") or 0)*p
-                if p>0 and o>0 and v>0 and all(map(math.isfinite,(p,o,v))):
-                    points.append((t["instId"].split("-")[0],100*(p/o-1),math.log10(v),p))
-            points=sorted(points,key=lambda x:x[2],reverse=True)[:100]
-            if points:
-                names,x,y,prices=map(list,zip(*points))
-                z=[math.log10(p) for p in prices]
-                fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=12,color="#e2f5ef"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
-                fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=height,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
-                st.plotly_chart(fig,use_container_width=True,key="neural_3d",config=config)
-                st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 3 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
-        except Exception as e:
-            st.caption("3D radar kullanılamıyor: "+type(e).__name__)
-    else: st.caption("3D radar için güncel piyasa verisi bekleniyor.")
-    st.markdown("**3D canlı piyasa küresi**")
-    if ticks:
-        import math
-        import plotly.graph_objects as go
-        ordered=sorted(ticks,key=lambda t:t["instId"])
-        n=len(ordered)
-        xyz=[]; colors=[]; sizes=[]; labels=[]
-        for i,t in enumerate(ordered):
-            change=100*(float(t["last"])/float(t["open24h"])-1)
-            z=1-2*(i+.5)/n
-            theta=i*math.pi*(3-math.sqrt(5))
-            radius=1+min(.3,abs(change)/100)
-            xy=math.sqrt(max(0,1-z*z))
-            xyz.append((radius*xy*math.cos(theta),radius*xy*math.sin(theta),radius*z))
-            colors.append(change)
-            sizes.append(5+min(10,abs(change)))
-            labels.append(f'{t["instId"]} | {change:+.2f}% | {t["last"]}')
-        x,y,z=zip(*xyz)
-        fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers",text=labels,hovertemplate="%{text}<extra></extra>",marker=dict(size=sizes,color=colors,colorscale=[[0,"#ff315b"],[.5,"#8395aa"],[1,"#00efab"]],cmid=0,opacity=.9)))
-        fig.update_layout(template="plotly_dark",height=height,paper_bgcolor="#080e18",margin=dict(l=0,r=0,t=0,b=0),uirevision="market-sphere",scene=dict(xaxis=dict(visible=False),yaxis=dict(visible=False),zaxis=dict(visible=False),aspectmode="cube",bgcolor="#080e18"))
-        st.plotly_chart(fig,use_container_width=True,key="live_sphere",config=config)
-        st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
-    st.markdown("**Likidasyon akışı • Bybit**")
-    liq_status="Bağlantı bekleniyor"
-    try:
-        lock,events,status=liquidation_feed()
-        with lock:
-            liquidations=list(events)
-            liq_status="Abonelik açık" if status["connected"] else "Bağlantı bekleniyor"
-        st.caption(liq_status+" • BTC / ETH / SOL • WebSocket")
-        if liquidations:
-            liq=pd.DataFrame(liquidations)
-            liq=liq[liq["UTC"]>=pd.Timestamp.now(tz="UTC")-pd.Timedelta(minutes=5)].copy()
-            if not liq.empty:
-                liq["Tahmini USDT"]=liq["Miktar"]*liq["İflas fiyatı"]
-                st.metric("Son 5 dk alınan likidasyon olayları",len(liq))
-                st.bar_chart(liq.groupby(["Coin","Pozisyon yönü"])["Tahmini USDT"].sum().unstack(fill_value=0))
-                st.caption("İflas fiyatı üzerinden yaklaşık tutar; tüm borsanın toplamı değildir.")
-            st.dataframe(pd.DataFrame(liquidations[-30:][::-1]),hide_index=True)
-        else: st.caption("Henüz likidasyon olayı alınmadı.")
-    except ImportError: st.caption("WebSocket bağımlılığı kurulmadı.")
-    st.markdown("**8 ajan • canlı analiz durumu**")
-    fresh_book=bool(books and abs(now-int(books[0]["ts"]))<60000)
-    fresh_candles=bool(candles and abs(now-int(candles[0][0]))<120000)
-    agents=[
-        ("01 Piyasa tarayıcı",f"{len(ticks)} güncel piyasa" if ticks else "Veri bekliyor"),
-        ("02 Momentum",f"{up} yükselen / {down} düşen" if ticks else "Veri bekliyor"),
-        ("03 Trend","Mum verisi hazır" if fresh_candles else "Veri bekliyor"),
-        ("04 Emir defteri","Derinlik verisi hazır" if fresh_book else "Veri bekliyor"),
-        ("05 İşlem akışı",f"{len(recent)} güncel işlem"),
-        ("06 Likidasyon",liq_status),
-        ("07 Risk kontrolü","İşlem motorundan telemetri bekleniyor"),
-        ("08 Portföy / emir motoru","İşlem motorundan telemetri bekleniyor"),
-    ]
-    st.dataframe(pd.DataFrame(agents,columns=["Modül","Son gözlem"]),hide_index=True)
-    st.caption("Analiz modülleri; bağımsız AI ajanları veya emir yürütme durumu değildir.")
+                try:
+                    p=float(t["last"]); o=float(t["open24h"]); v=float(t.get("volCcy24h") or 0)*p
+                    change=100*(p/o-1)
+                    if p>0 and v>0 and math.isfinite(change) and math.isfinite(v):
+                        radar.append({"Coin":t["instId"].split("-")[0],"Momentum":change,"Hacim":v,"Puan":min(100,abs(change)*3+math.log10(max(v,1))*5)})
+                except (ValueError,TypeError,KeyError,ZeroDivisionError): continue
+            if radar:
+                df=pd.DataFrame(radar).sort_values("Puan",ascending=False).head(80)
+                st.altair_chart(alt.Chart(df).mark_circle(opacity=.75).encode(x="Momentum:Q",y=alt.Y("Hacim:Q",scale=alt.Scale(type="log")),size="Puan:Q",color=alt.condition("datum.Momentum >= 0",alt.value("#52d6a0"),alt.value("#ef6464")),tooltip=["Coin","Momentum","Hacim","Puan"]).properties(height=260).interactive(),use_container_width=True)
+                st.caption("Puan, mutlak 24 saatlik hareket ve yaklaşık USDT hacminden hesaplanır; işlem sinyali veya başarı olasılığı değildir.")
+        st.markdown("**3D Neural Market Radar**")
+        if ticks:
+            try:
+                import plotly.graph_objects as go
+                import math
+                points=[]
+                for t in ticks:
+                    p=float(t["last"]); o=float(t["open24h"])
+                    v=float(t.get("volCcy24h") or 0)*p
+                    if p>0 and o>0 and v>0 and all(map(math.isfinite,(p,o,v))):
+                        points.append((t["instId"].split("-")[0],100*(p/o-1),math.log10(v),p))
+                points=sorted(points,key=lambda x:x[2],reverse=True)[:100]
+                if points:
+                    names,x,y,prices=map(list,zip(*points))
+                    z=[math.log10(p) for p in prices]
+                    fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=12,color="#e2f5ef"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
+                    fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=height,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
+                    st.plotly_chart(fig,use_container_width=True,key="neural_3d",config=config)
+                    st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 3 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
+            except Exception as e:
+                st.caption("3D radar kullanılamıyor: "+type(e).__name__)
+        else: st.caption("3D radar için güncel piyasa verisi bekleniyor.")
+        st.markdown("**3D canlı piyasa küresi**")
+        if ticks:
+            import math
+            import plotly.graph_objects as go
+            ordered=sorted(ticks,key=lambda t:t["instId"])
+            n=len(ordered)
+            xyz=[]; colors=[]; sizes=[]; labels=[]
+            for i,t in enumerate(ordered):
+                change=100*(float(t["last"])/float(t["open24h"])-1)
+                z=1-2*(i+.5)/n
+                theta=i*math.pi*(3-math.sqrt(5))
+                radius=1+min(.3,abs(change)/100)
+                xy=math.sqrt(max(0,1-z*z))
+                xyz.append((radius*xy*math.cos(theta),radius*xy*math.sin(theta),radius*z))
+                colors.append(change)
+                sizes.append(5+min(10,abs(change)))
+                labels.append(f'{t["instId"]} | {change:+.2f}% | {t["last"]}')
+            x,y,z=zip(*xyz)
+            fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers",text=labels,hovertemplate="%{text}<extra></extra>",marker=dict(size=sizes,color=colors,colorscale=[[0,"#ff315b"],[.5,"#8395aa"],[1,"#00efab"]],cmid=0,opacity=.9)))
+            fig.update_layout(template="plotly_dark",height=height,paper_bgcolor="#080e18",margin=dict(l=0,r=0,t=0,b=0),uirevision="market-sphere",scene=dict(xaxis=dict(visible=False),yaxis=dict(visible=False),zaxis=dict(visible=False),aspectmode="cube",bgcolor="#080e18"))
+            st.plotly_chart(fig,use_container_width=True,key="live_sphere",config=config)
+            st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
+
+    if page=="Likidasyon":
+        st.markdown("**Likidasyon akışı • Bybit**")
+        liq_status="Bağlantı bekleniyor"
+        try:
+            lock,events,status=liquidation_feed()
+            with lock:
+                liquidations=list(events)
+                liq_status="Abonelik açık" if status["connected"] else "Bağlantı bekleniyor"
+            st.caption(liq_status+" • BTC / ETH / SOL • WebSocket")
+            if liquidations:
+                liq=pd.DataFrame(liquidations)
+                liq=liq[liq["UTC"]>=pd.Timestamp.now(tz="UTC")-pd.Timedelta(minutes=5)].copy()
+                if not liq.empty:
+                    liq["Tahmini USDT"]=liq["Miktar"]*liq["İflas fiyatı"]
+                    st.metric("Son 5 dk alınan likidasyon olayları",len(liq))
+                    st.bar_chart(liq.groupby(["Coin","Pozisyon yönü"])["Tahmini USDT"].sum().unstack(fill_value=0))
+                    st.caption("İflas fiyatı üzerinden yaklaşık tutar; tüm borsanın toplamı değildir.")
+                st.dataframe(pd.DataFrame(liquidations[-30:][::-1]),hide_index=True)
+            else: st.caption("Henüz likidasyon olayı alınmadı.")
+        except ImportError: st.caption("WebSocket bağımlılığı kurulmadı.")
+
+    if page=="Ajanlar":
+        st.markdown("**8 ajan • canlı analiz durumu**")
+        fresh_book=bool(books and abs(now-int(books[0]["ts"]))<60000)
+        fresh_candles=bool(candles and abs(now-int(candles[0][0]))<120000)
+        agents=[
+            ("01 Piyasa tarayıcı",f"{len(ticks)} güncel piyasa" if ticks else "Veri bekliyor"),
+            ("02 Momentum",f"{up} yükselen / {down} düşen" if ticks else "Veri bekliyor"),
+            ("03 Trend","Mum verisi hazır" if fresh_candles else "Veri bekliyor"),
+            ("04 Emir defteri","Derinlik verisi hazır" if fresh_book else "Veri bekliyor"),
+            ("05 İşlem akışı",f"{len(recent)} güncel işlem"),
+            ("06 Likidasyon",liq_status),
+            ("07 Risk kontrolü","İşlem motorundan telemetri bekleniyor"),
+            ("08 Portföy / emir motoru","İşlem motorundan telemetri bekleniyor"),
+        ]
+        st.dataframe(pd.DataFrame(agents,columns=["Modül","Son gözlem"]),hide_index=True)
+        st.caption("Analiz modülleri; bağımsız AI ajanları veya emir yürütme durumu değildir.")
+
