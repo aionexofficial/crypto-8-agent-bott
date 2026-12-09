@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/futures-smoke.yml'
       - 'v4/**.py'
+      - 'app.py'
+      - 'pro_terminal.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Compile Python sources
+        run: python -m compileall -q app.py pro_terminal.py v4
       - name: Test paper engine with deterministic market fixture
         run: |
           python - <<'PY'
@@ -37,7 +41,16 @@ jobs:
               tick(db,'BTCUSDT')
           assert db.execute('SELECT COUNT(*) FROM agent_decisions').fetchone()[0]==1
           assert db.execute('SELECT COUNT(*) FROM paper_marks').fetchone()[0]==1
-          print('Deterministic paper engine test passed')
+          db.execute("INSERT OR REPLACE INTO futures_positions VALUES('TESTUSDT','LONG',100,1,100,100,.06)")
+          db.commit()
+          def outage(path,**params):
+              if path.endswith('klines'): raise OSError('fixture outage')
+              return {'bidPrice':'98','askPrice':'98.01','time':int(time.time()*1000)}
+          with patch('v4.futures_runner.get',side_effect=outage):
+              tick(db,'TESTUSDT',allow_entry=False)
+          assert not db.execute("SELECT 1 FROM futures_positions WHERE symbol='TESTUSDT'").fetchone()
+          assert db.execute("SELECT reason FROM futures_trades WHERE symbol='TESTUSDT'").fetchone()[0]=='STOP'
+          print('Deterministic paper engine and protective exit tests passed')
           PY
   live-feed:
     runs-on: ubuntu-latest
