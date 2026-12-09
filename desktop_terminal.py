@@ -65,6 +65,9 @@ ttk.Button(bar,text="GitHub sürüm kontrolü",command=update_check).pack(side="
 tabs=ttk.Notebook(root);tabs.pack(fill="both",expand=True,padx=15,pady=10)
 positions=ttk.Frame(tabs);trades=ttk.Frame(tabs);performance=ttk.Frame(tabs)
 tabs.add(positions,text="Açık pozisyonlar");tabs.add(trades,text="İşlem geçmişi");tabs.add(performance,text="Performans")
+from desktop_radar import Radar
+radar_tab=ttk.Frame(tabs);tabs.add(radar_tab,text="Canlı 3D Radar")
+radar=Radar(radar_tab);radar.pack(fill="both",expand=True)
 history=ttk.Treeview(trades,columns=("Borsa","Coin","Çıkış","Net K/Z"),show="headings")
 for col in history["columns"]:history.heading(col,text=col)
 history.pack(fill="both",expand=True)
