@@ -22,6 +22,36 @@ st.markdown("""<style>
 st.title("AIONEX | Trading Terminal V11")
 st.caption("PAPER TRADING • 8 AGENTS • FUTURES / ARBITRAGE / SOLANA")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
+
+from v4.futures_runner import get as market_get
+@st.cache_data(ttl=30,show_spinner=False)
+def market_overview():
+    ticks=market_get("/fapi/v1/ticker/24hr")
+    marks={x["symbol"]:x for x in market_get("/fapi/v1/premiumIndex")}
+    rows=[]
+    for t in ticks:
+        symbol=t["symbol"]
+        if not symbol.endswith("USDT") or symbol not in marks: continue
+        m=marks[symbol]
+        if abs(time.time()*1000-int(t["closeTime"]))>120000: continue
+        rows.append({"Coin":symbol,"Fiyat":float(t["lastPrice"]),"24s %":float(t["priceChangePercent"]),"Hacim USDT":float(t["quoteVolume"]),"24s yüksek":float(t["highPrice"]),"24s düşük":float(t["lowPrice"]),"Mark":float(m["markPrice"]),"Funding %":float(m["lastFundingRate"])*100})
+    return rows
+@st.fragment(run_every=30)
+def overview_panel():
+    st.subheader("Canlı piyasa radarı")
+    try:
+        rows=market_overview()
+        if not rows: raise ValueError("Güncel veri yok")
+        for coin in ("BTCUSDT","ETHUSDT","SOLUSDT"):
+            t=next((x for x in rows if x["Coin"]==coin),None)
+            if t: st.metric(coin,f'{t["Fiyat"]:,.4f} USDT',f'{t["24s %"]:+.2f}%')
+        tabs=st.tabs(["Hacim","Yükselenler","Düşenler"])
+        for tab,key,reverse in zip(tabs,["Hacim USDT","24s %","24s %"],[True,True,False]):
+            with tab: st.dataframe(sorted(rows,key=lambda x:x[key],reverse=reverse)[:20],hide_index=True)
+        st.caption("Binance USD-M • 30 saniye yenileme hedefi • funding gösterge amaçlı, sanal bakiyeye uygulanmaz")
+    except Exception as e: st.warning("Piyasa radarı: veri alınamadı ("+type(e).__name__+")")
+overview_panel()
+
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
 # Community Cloud viewer identity; legacy fallback for older Streamlit releases.
