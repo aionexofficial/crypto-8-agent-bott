@@ -1,7 +1,7 @@
 """Public-data-only multi-venue paper worker. Separate database; no order APIs."""
 import argparse,sqlite3,time,math
 from .shared_risk import init as risk_init,marked_equity
-from .strategy_select import select
+from .ai_agents import assess as select
 from .multi_market import VENUES
 FEE=.0006
 SLIP=.0005
