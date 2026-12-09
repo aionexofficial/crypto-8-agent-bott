@@ -24,8 +24,10 @@ balance=tk.StringVar();worker=None;messages=queue.Queue()
 def control(active):
     with sqlite3.connect(DB,timeout=5) as db:db.execute("UPDATE multi_control SET active=? WHERE id=1",(active,))
 def start():
-    global worker
     control(1)
+    launch_worker()
+def launch_worker():
+    global worker
     if worker is None or worker.poll() is not None:
         import sys
         log=open(DATA/"worker.log","a")
@@ -127,8 +129,19 @@ def apply_update():
     except Exception as e:
         status.set("Güncelleme ertelendi: "+type(e).__name__)
         update_pending=False
+def supervise():
+    if not update_pending:
+        try:
+            with sqlite3.connect(DB,timeout=1) as db:
+                active=db.execute("SELECT active FROM multi_control WHERE id=1").fetchone()[0]
+                count=db.execute("SELECT COUNT(*) FROM multi_positions").fetchone()[0]
+            if (active or count) and (worker is None or worker.poll() is not None):
+                launch_worker()
+        except Exception as e:status.set("Motor kontrolü: "+type(e).__name__)
+    root.after(10000,supervise)
 def periodic_update():
     update_check();root.after(60000,periodic_update)
 refresh();periodic_update()
 if os.environ.pop("AIONEX_RESUME","0")=="1":root.after(500,start)
+root.after(1000,supervise)
 root.mainloop()
