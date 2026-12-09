@@ -67,6 +67,10 @@ def snapshot():
 
 @st.fragment(run_every=3)
 def terminal():
+    quality=st.selectbox("3D grafik kalitesi",["Ultra HD","Dengeli","Mobil hafif"],key="aionex_3d_quality")
+    height={"Ultra HD":680,"Dengeli":480,"Mobil hafif":360}[quality]
+    ratio={"Ultra HD":2,"Dengeli":1.5,"Mobil hafif":1}[quality]
+    config={"responsive":True,"displaylogo":False,"displayModeBar":True,"plotGlPixelRatio":ratio,"toImageButtonOptions":{"format":"png","filename":"AIONEX-live-3D","width":1920,"height":1080,"scale":2}}
     data=snapshot()
     for name,value in zip(("Fiyat","Emir defteri","İşlem akışı","Mum"),data):
         if isinstance(value,dict) and "error" in value: st.warning(name+": "+value["error"])
@@ -166,9 +170,9 @@ def terminal():
             if points:
                 names,x,y,prices=map(list,zip(*points))
                 z=[math.log10(p) for p in prices]
-                fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=9,color="#b9d8d1"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
-                fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=480,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
-                st.plotly_chart(fig,use_container_width=True,key="neural_3d")
+                fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=12,color="#e2f5ef"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=height,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
+                st.plotly_chart(fig,use_container_width=True,key="neural_3d",config=config)
                 st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 3 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
         except Exception as e:
             st.caption("3D radar kullanılamıyor: "+type(e).__name__)
@@ -188,12 +192,12 @@ def terminal():
             xy=math.sqrt(max(0,1-z*z))
             xyz.append((radius*xy*math.cos(theta),radius*xy*math.sin(theta),radius*z))
             colors.append(change)
-            sizes.append(3+min(9,abs(change)))
+            sizes.append(5+min(10,abs(change)))
             labels.append(f'{t["instId"]} | {change:+.2f}% | {t["last"]}')
         x,y,z=zip(*xyz)
         fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers",text=labels,hovertemplate="%{text}<extra></extra>",marker=dict(size=sizes,color=colors,colorscale=[[0,"#ff315b"],[.5,"#8395aa"],[1,"#00efab"]],cmid=0,opacity=.9)))
-        fig.update_layout(template="plotly_dark",height=460,paper_bgcolor="#080e18",margin=dict(l=0,r=0,t=0,b=0),uirevision="market-sphere",scene=dict(xaxis=dict(visible=False),yaxis=dict(visible=False),zaxis=dict(visible=False),aspectmode="cube",bgcolor="#080e18"))
-        st.plotly_chart(fig,use_container_width=True,key="live_sphere")
+        fig.update_layout(template="plotly_dark",height=height,paper_bgcolor="#080e18",margin=dict(l=0,r=0,t=0,b=0),uirevision="market-sphere",scene=dict(xaxis=dict(visible=False),yaxis=dict(visible=False),zaxis=dict(visible=False),aspectmode="cube",bgcolor="#080e18"))
+        st.plotly_chart(fig,use_container_width=True,key="live_sphere",config=config)
         st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
     st.markdown("**Likidasyon akışı • Bybit**")
     liq_status="Bağlantı bekleniyor"
