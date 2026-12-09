@@ -247,6 +247,7 @@ if authorized and "stress_results" in st.session_state:
 
 # Integrated paper futures, sharing the existing administrator gate.
 import sqlite3
+os.environ["PAPER_EXCHANGE"]="bitget"
 from v4.futures_runner import init as futures_init, tick as futures_tick, SYMBOLS
 
 from v4.futures_runner import get as public_market_get, SYMBOLS as LIVE_SYMBOLS
@@ -303,7 +304,7 @@ technical_chart()
 
 st.header("Binance Futures — LONG / SHORT")
 st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
-fpath=os.environ.get("AIONEX_DB","/tmp/aionex-futures.sqlite")
+fpath=os.environ.get("AIONEX_BITGET_DB","/tmp/aionex-futures-bitget.sqlite")
 with sqlite3.connect(fpath,timeout=30) as fc:
     futures_init(fc)
     fc.execute("CREATE TABLE IF NOT EXISTS panel_futures_control(id INTEGER PRIMARY KEY, active INTEGER, last REAL)")
