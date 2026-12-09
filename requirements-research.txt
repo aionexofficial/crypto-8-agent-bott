@@ -1,0 +1,8 @@
+duckdb>=1.2,<2
+APScheduler>=3.10,<4
+quantstats>=0.0.64,<1
+TA-Lib>=0.6,<0.7
+vectorbt>=0.28,<1
+skfolio>=0.8,<1
+ccxt>=4.4,<5
+cryptofeed>=2.4,<3
