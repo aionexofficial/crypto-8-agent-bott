@@ -131,6 +131,28 @@ def terminal():
             df=pd.DataFrame(radar).sort_values("Puan",ascending=False).head(80)
             st.altair_chart(alt.Chart(df).mark_circle(opacity=.75).encode(x="Momentum:Q",y=alt.Y("Hacim:Q",scale=alt.Scale(type="log")),size="Puan:Q",color=alt.condition("datum.Momentum >= 0",alt.value("#52d6a0"),alt.value("#ef6464")),tooltip=["Coin","Momentum","Hacim","Puan"]).properties(height=260).interactive(),use_container_width=True)
             st.caption("Puan, mutlak 24 saatlik hareket ve yaklaşık USDT hacminden hesaplanır; işlem sinyali veya başarı olasılığı değildir.")
+    st.markdown("**3D Neural Market Radar**")
+    if ticks:
+        try:
+            import plotly.graph_objects as go
+            import math
+            points=[]
+            for t in ticks:
+                p=float(t["last"]); o=float(t["open24h"])
+                v=float(t.get("volCcy24h") or 0)*p
+                if p>0 and o>0 and v>0 and all(map(math.isfinite,(p,o,v))):
+                    points.append((t["instId"].split("-")[0],100*(p/o-1),math.log10(v),p))
+            points=sorted(points,key=lambda x:x[2],reverse=True)[:100]
+            if points:
+                names,x,y,prices=map(list,zip(*points))
+                z=[math.log10(p) for p in prices]
+                fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=9,color="#b9d8d1"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
+                fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=480,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
+                st.plotly_chart(fig,use_container_width=True,key="neural_3d")
+                st.caption("OKX • en yüksek yaklaşık hacimli 100 piyasa • 10 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
+        except Exception as e:
+            st.caption("3D radar kullanılamıyor: "+type(e).__name__)
+    else: st.caption("3D radar için güncel piyasa verisi bekleniyor.")
     st.markdown("**Likidasyon akışı • Bybit**")
     liq_status="Bağlantı bekleniyor"
     try:
