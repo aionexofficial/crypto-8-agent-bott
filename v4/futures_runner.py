@@ -37,7 +37,7 @@ def init(db):
     INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
-def tick(db,symbol):
+def tick(db,symbol,allow_entry=True):
     candle_error=None
     try:
         candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
@@ -63,7 +63,7 @@ def tick(db,symbol):
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     now=int(time.time()*1000)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
-    if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: return
+    if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: raise ValueError("Invalid or stale quote")
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
@@ -92,11 +92,12 @@ def tick(db,symbol):
         def reject(reason):
             decision["execution"]=reason
             db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
+        if not allow_entry: return reject("entry disabled")
         if not fresh: return reject("stale candles")
         seen=db.execute("SELECT candle FROM futures_seen WHERE symbol=?",(symbol,)).fetchone()
         candle=int(closed[-1][0])
         if seen and seen[0]==candle: return reject("already evaluated candle")
-        db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
+
         loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM futures_trades WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
         exposure=db.execute("SELECT COALESCE(SUM(margin),0) FROM futures_positions").fetchone()[0]
         equity=cash+exposure
@@ -144,6 +145,7 @@ def tick(db,symbol):
         entry=(ask if d==1 else bid)*(1+d*SLIP)
         qty=margin/entry
         fee=margin*FEE
+        db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
         db.execute("INSERT INTO futures_positions VALUES(?,?,?,?,?,?,?)",(symbol,sig,entry,qty,margin,entry,fee))
         db.execute("INSERT OR REPLACE INTO position_open_times VALUES(?,?)",(symbol,time.time()))
         db.execute("UPDATE futures_account SET cash=cash-? WHERE id=1",(margin+fee,))
