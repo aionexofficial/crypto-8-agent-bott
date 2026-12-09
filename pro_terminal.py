@@ -86,6 +86,22 @@ def terminal():
         st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Kontrat":t["sz"]} for t in recent],hide_index=True)
     else: st.caption("Güncel işlem akışı yok")
 
+    st.markdown("**Fırsat radarı • momentum ve likidite**")
+    if ticks:
+        import altair as alt
+        import math
+        radar=[]
+        for t in ticks:
+            try:
+                p=float(t["last"]); o=float(t["open24h"]); v=float(t.get("volCcy24h") or 0)*p
+                change=100*(p/o-1)
+                if p>0 and v>0 and math.isfinite(change) and math.isfinite(v):
+                    radar.append({"Coin":t["instId"].split("-")[0],"Momentum":change,"Hacim":v,"Puan":min(100,abs(change)*3+math.log10(max(v,1))*5)})
+            except (ValueError,TypeError,KeyError,ZeroDivisionError): continue
+        if radar:
+            df=pd.DataFrame(radar).sort_values("Puan",ascending=False).head(80)
+            st.altair_chart(alt.Chart(df).mark_circle(opacity=.75).encode(x="Momentum:Q",y=alt.Y("Hacim:Q",scale=alt.Scale(type="log")),size="Puan:Q",color=alt.condition("datum.Momentum >= 0",alt.value("#52d6a0"),alt.value("#ef6464")),tooltip=["Coin","Momentum","Hacim","Puan"]).properties(height=260).interactive(),use_container_width=True)
+            st.caption("Puan, mutlak 24 saatlik hareket ve yaklaşık USDT hacminden hesaplanır; işlem sinyali veya başarı olasılığı değildir.")
     st.markdown("**8 ajan • canlı analiz durumu**")
     fresh_book=bool(books and abs(now-int(books[0]["ts"]))<60000)
     fresh_candles=bool(candles and abs(now-int(candles[0][0]))<120000)
