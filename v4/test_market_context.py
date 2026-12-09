@@ -15,3 +15,9 @@ class ContextTests(unittest.TestCase):
     def test_sentiment(self):
         self.assertEqual(sentiment(["hack crash"])["score"],-2)
         self.assertIsNone(sentiment([])["score"])
+
+    def test_walkforward(self):
+        from .walkforward import walkforward
+        result=walkforward([(100,100)]*1300)
+        self.assertEqual(result["trades"],0)
+        self.assertEqual(result["folds"][0]["status"],"no_trade")
