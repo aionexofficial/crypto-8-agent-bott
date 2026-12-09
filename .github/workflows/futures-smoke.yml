@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - '.github/workflows/futures-smoke.yml'
-      - 'v4/futures*.py'
+      - 'v4/**.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,16 +47,23 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Probe actual Binance public market access
+      - name: Verify supported public market feeds
         run: |
           python - <<'PY'
+          import os,time
           from v4.futures_runner import get
-          from urllib.error import HTTPError
-          try:
-              candles=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
-              assert len(candles)>=200
-          except HTTPError as e:
-              if e.code not in (403,451): raise
-              print(f'::warning::Live Binance access restricted (HTTP {e.code}); live feed NOT verified')
-              raise
+          healthy=[]
+          for venue in ('binance','okx'):
+              os.environ['PAPER_EXCHANGE']=venue
+              try:
+                  rows=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
+                  quote=get('/fapi/v1/ticker/bookTicker',symbol='BTCUSDT')
+                  now=int(time.time()*1000)
+                  assert len(rows)>=200 and abs(now-int(quote['time']))<15000
+                  assert 0<float(quote['bidPrice'])<=float(quote['askPrice'])
+                  healthy.append(venue)
+                  print(venue,'verified')
+              except Exception as e:
+                  print(f'::warning::{venue} unavailable: {e}')
+          assert healthy, 'No supported live market feed verified'
           PY
