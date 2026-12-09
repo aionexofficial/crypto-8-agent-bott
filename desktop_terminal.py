@@ -57,8 +57,9 @@ def refresh():
                 history.insert("", "end",values=row)
             points=[x[0] for x in db.execute("SELECT pnl FROM multi_trades ORDER BY ts DESC LIMIT 200")][::-1]
             draw_curve(points)
-            for row in db.execute("SELECT venue,market,side,entry,qty FROM multi_positions"):
-                table.insert("", "end",values=(row[0],row[1],"LONG" if row[2]==1 else "SHORT",row[3],row[4]))
+            for row in db.execute("SELECT p.venue,p.market,p.side,p.entry,p.qty,m.pnl,m.ts FROM multi_positions p LEFT JOIN shared_marks m ON p.venue=m.venue AND p.coin=m.symbol"):
+                pnl=f"{row[5]:+.4f}" if row[6] is not None and time.time()-row[6]<15 else "Veri eski"
+                table.insert("", "end",values=(row[0],row[1],"LONG" if row[2]==1 else "SHORT",row[3],row[4],pnl))
     except sqlite3.Error:pass
     while not messages.empty():
         msg=messages.get()
@@ -67,7 +68,7 @@ def refresh():
             if local!=remote: schedule_update()
             else: status.set("Sürüm "+local[:8]+" • güncel")
         else: status.set(msg)
-    root.after(2000,refresh)
+    root.after(1000,refresh)
 ttk.Label(root,text="AIONEX PRO • Desktop",font=("Segoe UI",24)).pack(pady=15)
 ttk.Label(root,textvariable=balance).pack(pady=12)
 bar=ttk.Frame(root);bar.pack(pady=10)
@@ -102,7 +103,7 @@ def draw_curve(points):
     for i,v in enumerate(values):coords.extend((20+i*(w-40)/(len(values)-1),h-20-(v-lo)*(h-40)/span))
     chart.create_line(*coords,fill="#54dfb1",width=2)
     chart.create_text(20,10,anchor="nw",fill="#e5edf7",text=f"Son işlemler net K/Z: {values[-1]:.2f} USDT")
-table=ttk.Treeview(positions,columns=("venue","market","side","entry","qty"),show="headings")
+table=ttk.Treeview(positions,columns=("venue","market","side","entry","qty","Net K/Z"),show="headings")
 for col in table["columns"]:table.heading(col,text=col)
 table.pack(fill="both",expand=True,padx=15,pady=15)
 ttk.Label(root,textvariable=status).pack(pady=10)
