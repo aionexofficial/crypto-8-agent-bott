@@ -124,3 +124,56 @@ if authorized and "stress_results" in st.session_state:
     st.metric("Test sonu sanal bakiye",f'{results[-1]["Bakiye"]:.2f} USDT')
     st.line_chart([r["Bakiye"] for r in results])
     st.dataframe(results)
+
+# Integrated paper futures, sharing the existing administrator gate.
+import sqlite3
+from v4.futures_runner import init as futures_init, tick as futures_tick, SYMBOLS
+st.header("Binance Futures — LONG / SHORT")
+st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
+fpath=os.environ.get("AIONEX_DB","/tmp/aionex-futures.sqlite")
+with sqlite3.connect(fpath,timeout=30) as fc:
+    futures_init(fc)
+    fc.execute("CREATE TABLE IF NOT EXISTS panel_futures_control(id INTEGER PRIMARY KEY, active INTEGER, last REAL)")
+    fc.execute("INSERT OR IGNORE INTO panel_futures_control VALUES(1,0,0)")
+    active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
+    if st.button("Futures başlat",disabled=not authorized):
+        fc.execute("UPDATE panel_futures_control SET active=1 WHERE id=1")
+        fc.execute("UPDATE futures_account SET halted=0")
+    if st.button("Futures durdur / acil durdur",disabled=not authorized):
+        fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
+        fc.execute("UPDATE futures_account SET halted=1")
+@st.fragment(run_every=30)
+def futures_view():
+    with sqlite3.connect(fpath,timeout=30) as fc:
+        with db.transaction() as c:
+            global_mode,_,_,_=db.read(c)
+        if global_mode!="RUNNING":
+            fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
+            fc.execute("UPDATE futures_account SET halted=1")
+        fc.commit()
+        claimed=False
+        if authorized and global_mode=="RUNNING":
+            claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND active=1 AND last<?",(time.time(),time.time()-90)).rowcount==1
+            fc.commit()
+        if claimed:
+            for symbol in SYMBOLS:
+                try:
+                    with db.transaction() as c:
+                        current,_,_,_=db.read(c)
+                    if current!="RUNNING": break
+                    if not fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]: break
+                    futures_tick(fc,symbol)
+                except Exception as e:
+                    st.warning(symbol+": "+type(e).__name__)
+        cash,halted=fc.execute("SELECT cash,halted FROM futures_account").fetchone()
+        active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
+        pnl=fc.execute("SELECT COALESCE(SUM(pnl),0) FROM futures_trades").fetchone()[0]
+        st.write("Futures:", "Aktif" if active else "Durdu")
+        st.metric("Sanal nakit",f"{cash:.2f} USDT")
+        st.metric("Gerçekleşen net K/Z",f"{pnl:.2f} USDT")
+        for title,sql in [("Açık pozisyonlar","SELECT * FROM futures_positions"),("Kapanan işlemler","SELECT * FROM futures_trades ORDER BY ts DESC LIMIT 100")]:
+            st.subheader(title)
+            cur=fc.execute(sql)
+            st.dataframe([dict(zip([c[0] for c in cur.description],row)) for row in cur.fetchall()])
+    st.caption("Durdurma sanal pozisyonları kapatmaz; tarama ve çıkış kontrolleri de durur. Önce ana Başlat, sonra Futures başlat.")
+futures_view()
