@@ -33,6 +33,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS position_open_times(symbol TEXT PRIMARY KEY, opened REAL);
+    CREATE TABLE IF NOT EXISTS shock_cooldown(symbol TEXT PRIMARY KEY, until REAL);
     CREATE TABLE IF NOT EXISTS position_risk(symbol TEXT PRIMARY KEY, stop REAL, funding REAL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS margin_meta(symbol TEXT PRIMARY KEY, leverage INTEGER, funding_slot INTEGER);
     CREATE TABLE IF NOT EXISTS partial_profit(symbol TEXT PRIMARY KEY, realized REAL);
@@ -146,6 +147,13 @@ def tick(db,symbol,allow_entry=True):
         def reject(reason):
             decision["execution"]=reason
             db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
+        from .stress import circuit_breaker
+        shock=circuit_breaker(closed,bid,ask)
+        if shock and shock!="insufficient history":
+            db.execute("INSERT OR REPLACE INTO shock_cooldown VALUES(?,?)",(symbol,time.time()+900))
+            return reject(shock)
+        cooldown=db.execute("SELECT until FROM shock_cooldown WHERE symbol=?",(symbol,)).fetchone()
+        if cooldown and cooldown[0]>time.time(): return reject("market shock cooldown")
         if not allow_entry: return reject("entry disabled")
         if not fresh: return reject("stale candles")
         seen=db.execute("SELECT candle FROM futures_seen WHERE symbol=?",(symbol,)).fetchone()
