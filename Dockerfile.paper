@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY v4 /app/v4
-RUN mkdir -p /data
+RUN pip install --no-cache-dir 'websocket-client>=1.8,<2' && mkdir -p /data
 ENV PYTHONUNBUFFERED=1
 CMD ["python","-m","v4.futures_runner","--db","/data/paper_v4.sqlite"]
