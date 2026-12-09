@@ -1,5 +1,5 @@
 """Public-data-only multi-venue paper worker. Separate database; no order APIs."""
-import argparse,sqlite3,time,math
+import argparse,sqlite3,time,math,json
 from .shared_risk import init as risk_init,marked_equity
 from .ai_agents import assess as select
 from .multi_market import VENUES
@@ -13,6 +13,7 @@ def init(db):
     INSERT OR IGNORE INTO multi_control VALUES(1,1);
     CREATE TABLE IF NOT EXISTS multi_positions(venue TEXT,market TEXT,coin TEXT,side INTEGER,entry REAL,qty REAL,peak REAL,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS multi_trades(ts REAL,venue TEXT,market TEXT,reason TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS multi_decisions(venue TEXT,market TEXT,ts REAL,payload TEXT,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
     """)
 
@@ -101,7 +102,8 @@ def main():
                             now=time.time()*1000
                             rows=[x for x in rows if x[0]+300000<=now]
                             if len(rows)>=200 and now-rows[-1][0]<=660000:
-                                decision=select([x[4] for x in rows],[x[5] for x in rows])["decision"];candle=rows[-1][0]
+                                analysis=select([x[4] for x in rows],[x[5] for x in rows]);decision=analysis["decision"];candle=rows[-1][0]
+                                with db:db.execute("INSERT OR REPLACE INTO multi_decisions VALUES(?,?,?,?)",(venue,market,time.time(),json.dumps(analysis)))
                         book=ex.fetch_order_book(market,20) if decision in ("LONG","SHORT") else None
                         if book is not None:
                             # Local receipt time is not a substitute for exchange timestamp.
