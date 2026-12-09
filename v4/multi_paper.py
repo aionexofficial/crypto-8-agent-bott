@@ -16,7 +16,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
     """)
 
-def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0):
+def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
     if not all(math.isfinite(x) for x in (bid,ask,ts)) or not 0<bid<=ask or abs(time.time()-ts)>15: return "stale"
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -61,6 +61,13 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0):
         side=1 if decision=="LONG" else -1
         entry=(ask if side==1 else bid)*(1+side*SLIP)
         qty=size/entry
+        from .execution import book_fill
+        if not book or book.get("timestamp") is None or abs(time.time()*1000-book["timestamp"])>15000: return "missing fresh depth"
+        try: fill=book_fill(book["asks" if side==1 else "bids"],qty)
+        except (ValueError,TypeError,KeyError): return "invalid depth"
+        if fill is None or abs(fill/entry-1)>.002: return "insufficient depth"
+        entry=fill*(1+side*SLIP)
+        qty=size/entry
         db.execute("INSERT INTO shared_positions VALUES(?,?,?,?,?)",(venue,coin,size,size,time.time()))
         db.execute("INSERT INTO shared_marks VALUES(?,?,?,?)",(venue,coin,-size*FEE*2,ts))
         db.execute("INSERT INTO multi_positions VALUES(?,?,?,?,?,?,0)",(venue,market,coin,side,entry,qty))
@@ -95,8 +102,12 @@ def main():
                             rows=[x for x in rows if x[0]+300000<=now]
                             if len(rows)>=200 and now-rows[-1][0]<=660000:
                                 decision=select([x[4] for x in rows],[x[5] for x in rows])["decision"];candle=rows[-1][0]
+                        book=ex.fetch_order_book(market,20) if decision in ("LONG","SHORT") else None
+                        if book is not None:
+                            # Local receipt time is not a substitute for exchange timestamp.
+                            if book.get("timestamp") is None: decision="WAIT"
                         t=ex.fetch_ticker(market)
-                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle)
+                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book)
                         print(venue,market,result,flush=True)
                     except Exception as e: print(venue,market,type(e).__name__,flush=True)
             except Exception as e: print(venue,type(e).__name__,flush=True)
