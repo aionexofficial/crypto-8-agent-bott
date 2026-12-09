@@ -57,7 +57,7 @@ def liquidation_feed():
     threading.Thread(target=worker,daemon=True,name="public-liquidations").start()
     return lock,events,status
 
-@st.cache_data(ttl=10,show_spinner=False)
+@st.cache_data(ttl=3,show_spinner=False)
 def snapshot():
     jobs=[("tickers",{"instType":"SWAP"}),("books",{"instId":"BTC-USDT-SWAP","sz":"20"}),("trades",{"instId":"BTC-USDT-SWAP","limit":"50"}),("candles",{"instId":"BTC-USDT-SWAP","bar":"1m","limit":"100"})]
     def run(job):
@@ -65,7 +65,7 @@ def snapshot():
         except Exception as e: return {"error":type(e).__name__+": "+str(e)[:160]}
     with ThreadPoolExecutor(max_workers=4) as pool: return list(pool.map(run,jobs))
 
-@st.fragment(run_every=10)
+@st.fragment(run_every=3)
 def terminal():
     data=snapshot()
     for name,value in zip(("Fiyat","Emir defteri","İşlem akışı","Mum"),data):
@@ -73,7 +73,7 @@ def terminal():
     ticks,books,trades,candles=[v if isinstance(v,list) else [] for v in data]
     now=time.time()*1000
     ticks=[t for t in ticks if t["instId"].endswith("-USDT-SWAP") and abs(now-int(t["ts"]))<60000 and float(t["open24h"])>0]
-    st.caption("Bitget USDⓈ perpetual | 10 sn yenileme hedefi | "+time.strftime("%H:%M:%S UTC",time.gmtime()))
+    st.caption("Bitget USDⓈ perpetual | 3 sn yenileme hedefi | "+time.strftime("%H:%M:%S UTC",time.gmtime()))
     if not ticks: st.warning("Güncel fiyat akışı yok")
     cols=st.columns(3)
     for col,coin in zip(cols,["BTC","ETH","SOL"]):
@@ -169,10 +169,32 @@ def terminal():
                 fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=9,color="#b9d8d1"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
                 fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=480,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
                 st.plotly_chart(fig,use_container_width=True,key="neural_3d")
-                st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 10 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
+                st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 3 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
         except Exception as e:
             st.caption("3D radar kullanılamıyor: "+type(e).__name__)
     else: st.caption("3D radar için güncel piyasa verisi bekleniyor.")
+    st.markdown("**3D canlı piyasa küresi**")
+    if ticks:
+        import math
+        import plotly.graph_objects as go
+        ordered=sorted(ticks,key=lambda t:t["instId"])
+        n=len(ordered)
+        xyz=[]; colors=[]; sizes=[]; labels=[]
+        for i,t in enumerate(ordered):
+            change=100*(float(t["last"])/float(t["open24h"])-1)
+            z=1-2*(i+.5)/n
+            theta=i*math.pi*(3-math.sqrt(5))
+            radius=1+min(.3,abs(change)/100)
+            xy=math.sqrt(max(0,1-z*z))
+            xyz.append((radius*xy*math.cos(theta),radius*xy*math.sin(theta),radius*z))
+            colors.append(change)
+            sizes.append(3+min(9,abs(change)))
+            labels.append(f'{t["instId"]} | {change:+.2f}% | {t["last"]}')
+        x,y,z=zip(*xyz)
+        fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers",text=labels,hovertemplate="%{text}<extra></extra>",marker=dict(size=sizes,color=colors,colorscale=[[0,"#ff315b"],[.5,"#8395aa"],[1,"#00efab"]],cmid=0,opacity=.9)))
+        fig.update_layout(template="plotly_dark",height=460,paper_bgcolor="#080e18",margin=dict(l=0,r=0,t=0,b=0),uirevision="market-sphere",scene=dict(xaxis=dict(visible=False),yaxis=dict(visible=False),zaxis=dict(visible=False),aspectmode="cube",bgcolor="#080e18"))
+        st.plotly_chart(fig,use_container_width=True,key="live_sphere")
+        st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
     st.markdown("**Likidasyon akışı • Bybit**")
     liq_status="Bağlantı bekleniyor"
     try:
@@ -181,7 +203,15 @@ def terminal():
             liquidations=list(events)
             liq_status="Abonelik açık" if status["connected"] else "Bağlantı bekleniyor"
         st.caption(liq_status+" • BTC / ETH / SOL • WebSocket")
-        if liquidations: st.dataframe(pd.DataFrame(liquidations[-30:][::-1]),hide_index=True)
+        if liquidations:
+            liq=pd.DataFrame(liquidations)
+            liq=liq[liq["UTC"]>=pd.Timestamp.now(tz="UTC")-pd.Timedelta(minutes=5)].copy()
+            if not liq.empty:
+                liq["Tahmini USDT"]=liq["Miktar"]*liq["İflas fiyatı"]
+                st.metric("Son 5 dk alınan likidasyon olayları",len(liq))
+                st.bar_chart(liq.groupby(["Coin","Pozisyon yönü"])["Tahmini USDT"].sum().unstack(fill_value=0))
+                st.caption("İflas fiyatı üzerinden yaklaşık tutar; tüm borsanın toplamı değildir.")
+            st.dataframe(pd.DataFrame(liquidations[-30:][::-1]),hide_index=True)
         else: st.caption("Henüz likidasyon olayı alınmadı.")
     except ImportError: st.caption("WebSocket bağımlılığı kurulmadı.")
     st.markdown("**8 ajan • canlı analiz durumu**")
