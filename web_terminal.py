@@ -1,0 +1,45 @@
+import json, os, sqlite3, threading, time, subprocess, sys
+from pathlib import Path
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.request import urlopen
+import webbrowser
+ROOT=Path(__file__).resolve().parent
+DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"AIONEX"
+DATA.mkdir(exist_ok=True,parents=True)
+DB=DATA/"multi-paper.sqlite"
+from v4.multi_paper import init
+with sqlite3.connect(DB) as db:init(db)
+state={"markets":[],"updated":0,"error":"Connecting"}
+lock=threading.Lock()
+def feed():
+    while True:
+        try:
+            with urlopen("https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES",timeout=10) as f:
+                data=json.load(f)
+            rows=[{"symbol":x["symbol"],"price":float(x["lastPr"]),"change":float(x.get("change24h",0))*100,"volume":float(x.get("quoteVolume",0))} for x in data["data"]]
+            with lock:state.update(markets=sorted(rows,key=lambda x:-x["volume"]),updated=time.time(),error="")
+        except Exception as e:
+            with lock:state["error"]=str(e)
+        time.sleep(3)
+def snapshot():
+    with lock:out=dict(state)
+    with sqlite3.connect(DB,timeout=2) as db:
+        db.row_factory=sqlite3.Row
+        for key,query in {"account":"SELECT * FROM shared_account","control":"SELECT * FROM multi_control","positions":"SELECT * FROM multi_positions","trades":"SELECT * FROM multi_trades ORDER BY ts DESC LIMIT 30","agents":"SELECT * FROM multi_decisions ORDER BY ts DESC LIMIT 20"}.items():
+            try:out[key]=[dict(x) for x in db.execute(query)]
+            except sqlite3.Error:out[key]=[]
+    return out
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            if self.path=="/":data=(ROOT/"web_terminal.html").read_bytes();typ="text/html; charset=utf-8"
+            elif self.path=="/state":data=json.dumps(snapshot()).encode();typ="application/json"
+            else:self.send_error(404);return
+            self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(data)
+        except Exception:self.send_error(503)
+    def log_message(self,*args):pass
+if __name__=="__main__":
+    server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
+    threading.Thread(target=feed,daemon=True).start()
+    webbrowser.open("http://127.0.0.1:8765")
+    server.serve_forever()
