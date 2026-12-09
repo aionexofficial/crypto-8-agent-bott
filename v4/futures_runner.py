@@ -33,6 +33,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS position_open_times(symbol TEXT PRIMARY KEY, opened REAL);
+    CREATE TABLE IF NOT EXISTS partial_profit(symbol TEXT PRIMARY KEY, realized REAL);
     CREATE TABLE IF NOT EXISTS equity_peak(id INTEGER PRIMARY KEY, value REAL);
     INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
@@ -81,13 +82,28 @@ def tick(db,symbol,allow_entry=True):
             age=time.time()-opened[0] if opened else 0
             reason=exit_decision(side,entry,mark,peak,sig if age>=300 else "WAIT")
             db.execute("UPDATE futures_positions SET peak=? WHERE symbol=?",(peak,symbol))
+            partial=db.execute("SELECT realized FROM partial_profit WHERE symbol=?",(symbol,)).fetchone()
+            gain=d*(mark-entry)/entry
+            if partial and reason=="HOLD" and gain<=.0025:
+                reason="PROTECT_REMAINDER"
+            if not partial and reason=="HOLD" and gain>=.012:
+                fraction=.5
+                fill=mark*(1-d*SLIP)
+                pnl=d*qty*fraction*(fill-entry)-qty*fraction*fill*FEE
+                db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin*fraction+pnl,))
+                db.execute("UPDATE futures_positions SET qty=?,margin=?,fee=? WHERE symbol=?",(qty*(1-fraction),margin*(1-fraction),fee*(1-fraction),symbol))
+                db.execute("INSERT INTO partial_profit VALUES(?,?)",(symbol,pnl-fee*fraction))
+                decision["execution"]="PARTIAL_TARGET"
+                db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
+                return
             if reason not in ("HOLD","INVALID"):
                 fill=mark*(1-d*SLIP)
                 pnl=d*qty*(fill-entry)-qty*fill*FEE
                 db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin+pnl,))
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM position_open_times WHERE symbol=?",(symbol,))
-                db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee))
+                db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee+(partial[0] if partial else 0)))
+                db.execute("DELETE FROM partial_profit WHERE symbol=?",(symbol,))
             return
         def reject(reason):
             decision["execution"]=reason
@@ -151,6 +167,7 @@ def tick(db,symbol,allow_entry=True):
         qty=margin/entry
         fee=margin*FEE
         db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
+        db.execute("DELETE FROM partial_profit WHERE symbol=?",(symbol,))
         db.execute("INSERT INTO futures_positions VALUES(?,?,?,?,?,?,?)",(symbol,sig,entry,qty,margin,entry,fee))
         db.execute("INSERT OR REPLACE INTO position_open_times VALUES(?,?)",(symbol,time.time()))
         db.execute("UPDATE futures_account SET cash=cash-? WHERE id=1",(margin+fee,))
