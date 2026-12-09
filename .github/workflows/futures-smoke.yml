@@ -21,7 +21,7 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q app.py pro_terminal.py v4
       - name: Test adaptive learning
-        run: python -m unittest v4.test_adaptive v4.test_market_context v4.test_execution v4.test_stress
+        run: python -m unittest discover -s v4 -t . -p 'test_*.py'
       - name: Print extreme market scenarios
         run: python -m v4.stress
       - name: Test paper engine with deterministic market fixture
@@ -51,7 +51,7 @@ jobs:
               if path.endswith('klines'): raise OSError('fixture outage')
               return {'bidPrice':'98','askPrice':'98.01','time':int(time.time()*1000)}
           with patch('v4.futures_runner.get',side_effect=outage):
-              tick(db,'TESTUSDT',allow_entry=False)
+              tick(db,'TESTUSDT',allow_entry=False,quote_only=True)
           assert not db.execute("SELECT 1 FROM futures_positions WHERE symbol='TESTUSDT'").fetchone()
           assert db.execute("SELECT reason FROM futures_trades WHERE symbol='TESTUSDT'").fetchone()[0]=='STOP'
           print('Deterministic paper engine and protective exit tests passed')
