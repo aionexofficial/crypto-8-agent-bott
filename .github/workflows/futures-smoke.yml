@@ -12,19 +12,51 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Verify public market feed and paper engine
+      - name: Test paper engine with deterministic market fixture
         run: |
           python - <<'PY'
-          import sqlite3
-          from v4.futures_runner import init, tick, get
+          import sqlite3,time
+          from unittest.mock import patch
+          from v4.futures_runner import init,tick
           db=sqlite3.connect(':memory:')
           init(db)
-          candles=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
-          assert len(candles)>=200
-          tick(db,'BTCUSDT')
-          print('Public data request and paper tick completed')
+          now=int(time.time()*1000)
+          candles=[]
+          for i in range(250):
+              end=now-1000-(249-i)*300000
+              price=100+i*.1
+              candles.append([end-299999,price,price,price,price,300 if i==249 else 100,end])
+          def feed(path,**params):
+              if path.endswith('klines'): return candles
+              return {'bidPrice':'124.90','askPrice':'124.91','time':int(time.time()*1000)}
+          with patch('v4.futures_runner.get',side_effect=feed):
+              tick(db,'BTCUSDT')
+          assert db.execute('SELECT COUNT(*) FROM agent_decisions').fetchone()[0]==1
+          assert db.execute('SELECT COUNT(*) FROM paper_marks').fetchone()[0]==1
+          print('Deterministic paper engine test passed')
+          PY
+  live-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Probe actual Binance public market access
+        run: |
+          python - <<'PY'
+          from v4.futures_runner import get
+          from urllib.error import HTTPError
+          try:
+              candles=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
+              assert len(candles)>=200
+          except HTTPError as e:
+              if e.code not in (403,451): raise
+              print(f'::warning::Live Binance access restricted (HTTP {e.code}); live feed NOT verified')
+              raise
           PY
