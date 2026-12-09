@@ -68,7 +68,7 @@ def snapshot():
 @st.fragment(run_every=3)
 def terminal():
     st.markdown("### AIONEX / LIVE COMMAND")
-    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
+    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar","Borsalar"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
     quality=st.selectbox("3D grafik kalitesi",["Ultra HD","Dengeli","Mobil hafif"],key="aionex_3d_quality")
     height={"Ultra HD":680,"Dengeli":480,"Mobil hafif":360}[quality]
     ratio={"Ultra HD":2,"Dengeli":1.5,"Mobil hafif":1}[quality]
@@ -256,3 +256,16 @@ def terminal():
         st.dataframe(pd.DataFrame(agents,columns=["Modül","Son gözlem"]),hide_index=True)
         st.caption("Analiz modülleri; bağımsız AI ajanları veya emir yürütme durumu değildir.")
 
+
+    if page=="Borsalar":
+        results=multi_snapshot()
+        st.dataframe([{"Borsa":v["venue"],"Piyasa":v["markets"],"Alınan":len(v["rows"]),"Güncel":sum(x["fresh"] for x in v["rows"]),"Durum":v["error"] or "Yanıt alındı"} for v in results],hide_index=True)
+        rows=[x for v in results for x in v["rows"]]
+        if rows:
+            st.dataframe(pd.DataFrame(rows),hide_index=True)
+        st.caption("Zaman damgası olmayan fiyatlar güncel olarak doğrulanmaz. Bu ekran emir açmaz.")
+
+@st.cache_data(ttl=30,show_spinner=False)
+def multi_snapshot():
+    from v4.multi_market import scan
+    return scan()
