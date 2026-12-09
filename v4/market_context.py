@@ -31,7 +31,7 @@ def large_trades(rows,threshold=50000):
             trades.append((value,side))
         except (KeyError,ValueError,TypeError): continue
     typical=statistics.median(v for v,_ in trades) if trades else 0
-    cutoff=max(threshold,typical*8)
+    cutoff=max(threshold,typical*8) if len(trades)>=10 else threshold
     buy=sum(v for v,s in trades if s=="buy" and v>=cutoff)
     sell=sum(v for v,s in trades if s=="sell" and v>=cutoff)
     total=sum(v for v,_ in trades)
