@@ -139,6 +139,8 @@ def tick(db,symbol,allow_entry=True):
                 db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
                 return
             if reason not in ("HOLD","INVALID"):
+                decision["execution"]="CLOSE_"+reason
+                db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
                 fill=mark*(1-d*SLIP)
                 pnl=d*qty*(fill-entry)-qty*fill*FEE
                 pnl=max(-margin,pnl) if meta else pnl
@@ -192,6 +194,8 @@ def tick(db,symbol,allow_entry=True):
         # Higher-timeframe data is prefetched outside the database transaction.
         if not higher_ok: return reject("hourly trend not confirmed")
         if decision["regime"] not in (("BULL",) if sig=="LONG" else ("BEAR",)): return reject("market regime mismatch")
+        current_others={x[0] for x in db.execute("SELECT symbol FROM futures_positions WHERE symbol!=?",(symbol,))}
+        if current_others!=set(correlations): return reject("portfolio changed during analysis")
         if any(v is None or v>.8 for v in correlations.values()): return reject("correlated portfolio risk")
         imbalance=decision.get("large_trades",{}).get("imbalance")
         if imbalance is not None and imbalance*(1 if sig=="LONG" else -1)<-.6: return reject("opposing large trade pressure")
@@ -216,8 +220,9 @@ def tick(db,symbol,allow_entry=True):
         decision["learning"]=learning
         size_factor=min(size_factor,learning["factor"])
         db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
-        margin=min(100*size_factor,equity*.10*size_factor,max(0,equity*.30-exposure))
-        if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
+        gross=db.execute("SELECT COALESCE(SUM(qty*entry),0) FROM futures_positions").fetchone()[0]
+        margin=min(100*size_factor,equity*.10*size_factor,max(0,equity*.30-gross))
+        if margin<=0: return reject("exposure limit")
         d=1 if sig=="LONG" else -1
         entry=(ask if d==1 else bid)*(1+d*SLIP)
         from .margin import leverage
@@ -231,6 +236,7 @@ def tick(db,symbol,allow_entry=True):
             try:
                 from .execution import book_fill
                 if book is None: return reject("order book unavailable")
+                if abs(now-int(book["ts"]))>15000: return reject("stale order book")
                 estimated=book_fill(book["asks" if d==1 else "bids"],qty)
                 if estimated is None or abs(estimated/entry-1)>.002: return reject("insufficient order book liquidity")
                 entry=estimated*(1+d*SLIP)
@@ -244,6 +250,8 @@ def tick(db,symbol,allow_entry=True):
         decision["atr_stop"]=stop
         db.execute("INSERT OR REPLACE INTO margin_meta VALUES(?,?,?)",(symbol,lev,int(time.time()//28800)))
         decision["leverage"]=lev
+        db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
+        decision["execution"]="OPEN_"+sig
         db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
         db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
         db.execute("DELETE FROM partial_profit WHERE symbol=?",(symbol,))
