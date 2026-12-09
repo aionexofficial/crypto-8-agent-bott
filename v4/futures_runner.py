@@ -116,7 +116,19 @@ def tick(db,symbol):
         if not higher_ok: return reject("hourly trend not confirmed")
         recent=db.execute("SELECT ts FROM futures_trades WHERE symbol=? AND pnl<0 ORDER BY ts DESC LIMIT 1",(symbol,)).fetchone()
         if recent and time.time()-recent[0]<1800: return reject("30 minute loss cooldown")
-        margin=min(100,equity*.10,max(0,equity*.30-exposure))
+        # Conservative directional concentration and adaptive sizing.
+        same_side=db.execute("SELECT COUNT(*) FROM futures_positions WHERE side=?",(sig,)).fetchone()[0]
+        if same_side>=2: return reject("direction concentration limit")
+        recent_results=[x[0] for x in db.execute("SELECT pnl FROM futures_trades ORDER BY ts DESC,rowid DESC LIMIT 5")]
+        streak=0
+        for result in recent_results:
+            if result>=0: break
+            streak+=1
+        size_factor=.5 if streak>=2 else 1.0
+        if streak>=3:
+            latest=db.execute("SELECT MAX(ts) FROM futures_trades").fetchone()[0]
+            if latest and time.time()-latest<3600: return reject("portfolio loss cooldown")
+        margin=min(100*size_factor,equity*.10*size_factor,max(0,equity*.30-exposure))
         if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
         d=1 if sig=="LONG" else -1
         entry=(ask if d==1 else bid)*(1+d*SLIP)
