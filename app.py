@@ -11,15 +11,19 @@ import hmac
 from datetime import datetime, timezone
 from telegram_alerts import notify
 st.set_page_config(page_title="Kripto Masası V8",page_icon="🤖")
-st.title("🤖 8 Ajanlı Kripto Masası V8")
+st.title("🤖 8 Ajanlı Kripto Masası V9")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
-try: secret=st.secrets.get("PANEL_PASSWORD","")
-except Exception: secret=""
-password=st.text_input("Yönetici şifresi",type="password")
-authorized=bool(secret) and hmac.compare_digest(password,secret)
-if not authorized: st.info("Yönetim kilitli. Streamlit Secrets içinde PANEL_PASSWORD ayarlayın.")
+# Passwordless access: authenticated Streamlit identity plus explicit owner allowlist.
+try:
+    owner=str(st.secrets.get("OWNER_EMAIL","")).strip().lower()
+    identity=str(getattr(st.user,"email","") or "").strip().lower()
+except Exception:
+    owner,identity="",""
+authorized=bool(owner and identity and hmac.compare_digest(owner,identity))
+if not authorized:
+    st.info("Yönetim için uygulamayı Private yapın ve Secrets içinde OWNER_EMAIL tanımlayın. Streamlit hesabınızla giriş yapın; panel şifresi gerekmez.")
 try:
     tg_token=st.secrets.get("TELEGRAM_BOT_TOKEN","")
     tg_chat=st.secrets.get("TELEGRAM_CHAT_ID","")
