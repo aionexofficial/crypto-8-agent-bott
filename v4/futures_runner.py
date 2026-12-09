@@ -17,6 +17,8 @@ def init(db):
     INSERT OR IGNORE INTO futures_account VALUES(1,1000,0);
     CREATE TABLE IF NOT EXISTS futures_positions(symbol TEXT PRIMARY KEY,side TEXT,entry REAL,qty REAL,margin REAL,peak REAL,fee REAL);
     CREATE TABLE IF NOT EXISTS futures_trades(ts REAL,symbol TEXT,side TEXT,reason TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS paper_marks(symbol TEXT PRIMARY KEY, ts REAL, bid REAL, ask REAL);
+    CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
@@ -33,6 +35,7 @@ def tick(db,symbol):
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
+        db.execute("INSERT OR REPLACE INTO paper_marks VALUES(?,?,?,?)",(symbol,time.time(),bid,ask))
         cash,halted=db.execute("SELECT cash,halted FROM futures_account").fetchone()
         pos=db.execute("SELECT side,entry,qty,margin,peak,fee FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
         if pos:
@@ -56,6 +59,14 @@ def tick(db,symbol):
         loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM futures_trades WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
         exposure=db.execute("SELECT COALESCE(SUM(margin),0) FROM futures_positions").fetchone()[0]
         equity=cash+exposure
+        for side,entry,qty,ts,b,a in db.execute("SELECT p.side,p.entry,p.qty,m.ts,m.bid,m.ask FROM futures_positions p LEFT JOIN paper_marks m ON p.symbol=m.symbol"):
+            if ts is None or time.time()-ts>180: return
+            mark=b if side=="LONG" else a
+            equity+=(1 if side=="LONG" else -1)*qty*(mark-entry)-qty*mark*(FEE+SLIP)
+        if equity<=0: return
+        if equity<=950:
+            db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
+            return
         if halted or sig=="WAIT" or loss>=.03*equity or (ask-bid)/bid>.002: return
         margin=min(10,equity*.01,max(0,equity*.05-exposure))
         if margin<=0 or cash<margin*(1+FEE): return
@@ -75,8 +86,14 @@ def main():
     try:
         while True:
             for symbol in SYMBOLS:
-                try: tick(db,symbol)
-                except Exception as e: print(symbol,type(e).__name__,flush=True)
+                try:
+                    tick(db,symbol)
+                    status="cycle completed"
+                except Exception as e:
+                    status=type(e).__name__
+                    print(symbol,status,flush=True)
+                with db:
+                    db.execute("INSERT OR REPLACE INTO worker_health VALUES(?,?,?)",(symbol,time.time(),status))
             if args.once: break
             time.sleep(10)
     finally: db.close()
