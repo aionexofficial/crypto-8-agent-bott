@@ -162,7 +162,15 @@ def futures_view():
                         current,_,_,_=db.read(c)
                     if current!="RUNNING": break
                     if not fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]: break
+                    before=fc.execute("SELECT side FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
+                    last=fc.execute("SELECT COALESCE(MAX(rowid),0) FROM futures_trades").fetchone()[0]
                     futures_tick(fc,symbol)
+                    after=fc.execute("SELECT side FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
+                    if tg_token and tg_chat:
+                        if not before and after:
+                            notify(tg_token,tg_chat,f"FUTURES SANAL: {symbol} {after[0]} açıldı")
+                        for side,reason,pnl in fc.execute("SELECT side,reason,pnl FROM futures_trades WHERE rowid>? AND symbol=?",(last,symbol)):
+                            notify(tg_token,tg_chat,f"FUTURES SANAL: {symbol} {side} kapandı | {reason} | {pnl:.4f} USDT")
                 except Exception as e:
                     st.warning(symbol+": "+type(e).__name__)
         cash,halted=fc.execute("SELECT cash,halted FROM futures_account").fetchone()
