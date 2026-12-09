@@ -221,7 +221,11 @@ def terminal():
     if page=="Korelasyon":
         import math
         import plotly.graph_objects as go
-        symbols=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True)[:12])
+        catalog=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True))
+        groups=max(1,(len(catalog)+23)//24)
+        group=st.selectbox("Coin grubu",list(range(groups)),format_func=lambda n:f"{n*24+1}–{min((n+1)*24,len(catalog))} / {len(catalog)}",key="corr_group")
+        selected=st.multiselect("Tüm coinlerden seç",catalog,key="corr_coins",max_selections=24)
+        symbols=tuple(selected) if selected else catalog[group*24:(group+1)*24]
         nodes,edges=correlation_snapshot(symbols)
         pos={s:(math.cos(i*2.39996)*math.sqrt(1-z*z),math.sin(i*2.39996)*math.sqrt(1-z*z),z) for i,s in enumerate(nodes) for z in [1-2*(i+.5)/len(nodes)]}
         fig=go.Figure()
@@ -239,7 +243,11 @@ def terminal():
         import plotly.graph_objects as go
         import math
         st.markdown("**Canlı 3D emir derinliği ağı • Bitget**")
-        symbols=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True)[:12])
+        catalog=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True))
+        groups=max(1,(len(catalog)+23)//24)
+        group=st.selectbox("Coin grubu",list(range(groups)),format_func=lambda n:f"{n*24+1}–{min((n+1)*24,len(catalog))} / {len(catalog)}",key="depth_group")
+        selected=st.multiselect("Tüm coinlerden seç",catalog,key="depth_coins",max_selections=24)
+        symbols=tuple(selected) if selected else catalog[group*24:(group+1)*24]
         rows=liquidity_snapshot(symbols)
         fig=go.Figure()
         for side,color in (("bids","#24e5a0"),("asks","#ff486b")):
@@ -257,7 +265,7 @@ def terminal():
         fig.update_layout(template="plotly_dark",height=height,uirevision="live-depth",margin=dict(l=0,r=0,t=0,b=0),scene=dict(xaxis=dict(title="Coin",tickvals=list(range(len(rows))),ticktext=[s for s,_ in rows]),yaxis_title="Orta fiyata uzaklık (bps)",zaxis_title="log10(1 + USDT emir tutarı)"))
         if any(len(t.x) for t in fig.data): st.plotly_chart(fig,use_container_width=True,config=config,key="live_depth_3d")
         else: st.warning("Güncel emir derinliği alınamadı.")
-        st.caption("En yüksek hacimli 12 piyasa • WebSocket 15 seviye / REST 20 seviye • 3 saniye ekran yenileme hedefi • 15 saniyeden eski veri gösterilmez. Bekleyen emirler gerçekleşmiş işlem veya likidasyon değildir.")
+        st.caption("Tüm güncel piyasalar seçilebilir • grup başına en fazla 24 coin • WebSocket 15 seviye / REST 20 seviye • 3 saniye ekran yenileme hedefi • 15 saniyeden eski veri gösterilmez. Bekleyen emirler gerçekleşmiş işlem veya likidasyon değildir.")
 
     if page=="Likidasyon":
         st.markdown("**Likidasyon akışı • Bybit**")
