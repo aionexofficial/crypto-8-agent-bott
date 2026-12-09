@@ -4,6 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile.paper
     restart: unless-stopped
+    environment:
+      PAPER_EXCHANGE: okx
+    command: ["python","-m","v4.futures_runner","--db","/data/okx.sqlite"]
     volumes:
       - paper-data:/data
 volumes:
