@@ -11,7 +11,7 @@ import hmac
 from datetime import datetime, timezone
 from telegram_alerts import notify
 st.set_page_config(page_title="Kripto Masası V8",page_icon="🤖")
-st.title("🤖 8 Ajanlı Kripto Masası V9")
+st.title("🤖 8 Ajanlı Kripto Masası V10")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
@@ -183,6 +183,23 @@ def futures_view():
         st.write("Futures:", "Aktif" if active else "Durdu")
         st.metric("Sanal nakit",f"{cash:.2f} USDT")
         st.metric("Gerçekleşen net K/Z",f"{pnl:.2f} USDT")
+        count,wins,losses=fc.execute("SELECT COUNT(*),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN pnl<0 THEN 1 ELSE 0 END),0) FROM futures_trades").fetchone()
+        margin=fc.execute("SELECT COALESCE(SUM(margin),0) FROM futures_positions").fetchone()[0]
+        c1,c2,c3=st.columns(3)
+        c1.metric("Kapanan işlem",count)
+        c2.metric("Kazanma oranı",f"{100*wins/count:.1f}%" if count else "—")
+        c3.metric("Açık marjin",f"{margin:.2f} USDT")
+        history=fc.execute("SELECT ts,pnl FROM futures_trades ORDER BY ts,rowid").fetchall()
+        if history:
+            import pandas as pd
+            df=pd.DataFrame(history,columns=["ts","pnl"])
+            df["UTC"]=pd.to_datetime(df["ts"],unit="s",utc=True)
+            df["Net K/Z"]=df["pnl"].cumsum()
+            st.line_chart(df,x="UTC",y="Net K/Z")
+            st.download_button("Futures CSV indir",df.to_csv(index=False),"futures-paper.csv","text/csv")
+        last=fc.execute("SELECT last FROM panel_futures_control WHERE id=1").fetchone()[0]
+        st.caption("Son tarama girişimi: "+(datetime.fromtimestamp(last,timezone.utc).isoformat() if last else "Henüz yok"))
+        st.caption("Kazanma oranı geçmiş sanal işlemlerdir; gelecek performansı göstermez. Açık pozisyonların anlık K/Z ve funding dahil değildir.")
         for title,sql in [("Açık pozisyonlar","SELECT * FROM futures_positions"),("Kapanan işlemler","SELECT * FROM futures_trades ORDER BY ts DESC LIMIT 100")]:
             st.subheader(title)
             cur=fc.execute(sql)
