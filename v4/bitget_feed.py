@@ -1,10 +1,21 @@
 import json,time
-from urllib.request import urlopen
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
 def request(path,**params):
-    with urlopen("https://api.bitget.com/api/v2/mix/market/"+path+"?"+urlencode({"productType":"USDT-FUTURES",**params}),timeout=10) as response:
-        j=json.load(response)
+    url="https://api.bitget.com/api/v2/mix/market/"+path+"?"+urlencode({"productType":"USDT-FUTURES",**params})
+    for attempt in range(3):
+        try:
+            with urlopen(Request(url,headers={"Accept":"application/json","User-Agent":"AIONEX-Paper/1.0"}),timeout=5) as response:
+                j=json.load(response)
+            break
+        except HTTPError as e:
+            if e.code not in (429,500,502,503,504) or attempt==2: raise
+            time.sleep(min(5,2**attempt))
+        except (URLError,TimeoutError):
+            if attempt==2: raise
+            time.sleep(2**attempt)
     if j.get("code")!="00000": raise RuntimeError("Bitget response: "+str(j.get("code")))
     return j["data"]
 
