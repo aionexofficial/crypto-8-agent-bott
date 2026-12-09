@@ -32,6 +32,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS paper_marks(symbol TEXT PRIMARY KEY, ts REAL, bid REAL, ask REAL);
     CREATE TABLE IF NOT EXISTS worker_health(symbol TEXT PRIMARY KEY, ts REAL, status TEXT);
     CREATE TABLE IF NOT EXISTS agent_decisions(symbol TEXT PRIMARY KEY, ts REAL, payload TEXT);
+    CREATE TABLE IF NOT EXISTS position_open_times(symbol TEXT PRIMARY KEY, opened REAL);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
 def tick(db,symbol):
@@ -56,13 +57,18 @@ def tick(db,symbol):
             d=1 if side=="LONG" else -1
             mark=bid if d==1 else ask
             peak=max(peak,mark) if d==1 else min(peak,mark)
-            reason=exit_decision(side,entry,mark,peak,sig)
+            opened=db.execute("SELECT opened FROM position_open_times WHERE symbol=?",(symbol,)).fetchone()
+            if opened is None:
+                db.execute("INSERT INTO position_open_times VALUES(?,?)",(symbol,time.time()))
+            age=time.time()-opened[0] if opened else 0
+            reason=exit_decision(side,entry,mark,peak,sig if age>=300 else "WAIT")
             db.execute("UPDATE futures_positions SET peak=? WHERE symbol=?",(peak,symbol))
             if reason not in ("HOLD","INVALID"):
                 fill=mark*(1-d*SLIP)
                 pnl=d*qty*(fill-entry)-qty*fill*FEE
                 db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin+pnl,))
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
+                db.execute("DELETE FROM position_open_times WHERE symbol=?",(symbol,))
                 db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee))
             return
         if not fresh: return
@@ -89,6 +95,7 @@ def tick(db,symbol):
         qty=margin/entry
         fee=margin*FEE
         db.execute("INSERT INTO futures_positions VALUES(?,?,?,?,?,?,?)",(symbol,sig,entry,qty,margin,entry,fee))
+        db.execute("INSERT OR REPLACE INTO position_open_times VALUES(?,?)",(symbol,time.time()))
         db.execute("UPDATE futures_account SET cash=cash-? WHERE id=1",(margin+fee,))
 def main():
     p=argparse.ArgumentParser()
