@@ -41,12 +41,12 @@ def init(db):
     INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
-def tick(db,symbol,allow_entry=True):
+def tick(db,symbol,allow_entry=True,quote_only=False):
     candle_error=None
     existing=db.execute("SELECT 1 FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
     book=None
     try:
-        candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
+        candles=[] if quote_only else get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
     except Exception as e:
         candles=[]
         candle_error=type(e).__name__+": "+str(e)[:120]
@@ -92,7 +92,8 @@ def tick(db,symbol,allow_entry=True):
     if not (0<bid<=ask and math.isfinite(ask)) or abs(now-int(quote["time"]))>15000: raise ValueError("Invalid or stale quote")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
+        if not quote_only:
+            db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
         db.execute("INSERT OR REPLACE INTO paper_marks VALUES(?,?,?,?)",(symbol,time.time(),bid,ask))
         cash,halted=db.execute("SELECT cash,halted FROM futures_account").fetchone()
         pos=db.execute("SELECT side,entry,qty,margin,peak,fee FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
@@ -279,6 +280,28 @@ def main():
     ranked=[]
     next_rank=0
     next_backup=0
+    import threading
+    stop_monitor=threading.Event()
+    def monitor():
+        from concurrent.futures import ThreadPoolExecutor
+        def check(symbol):
+            conn=sqlite3.connect(args.db,timeout=10)
+            try: tick(conn,symbol,allow_entry=False,quote_only=True)
+            except Exception as e: print("position monitor",symbol,type(e).__name__,flush=True)
+            finally: conn.close()
+        conn=sqlite3.connect(args.db,timeout=10)
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                while not stop_monitor.is_set():
+                    started=time.monotonic()
+                    active=[x[0] for x in conn.execute("SELECT symbol FROM futures_positions")]
+                    list(pool.map(check,active))
+                    stop_monitor.wait(max(0,1-(time.monotonic()-started)))
+        finally: conn.close()
+    worker=None
+    if not args.once and args.db!=":memory:":
+        worker=threading.Thread(target=monitor,daemon=True,name="position-monitor")
+        worker.start()
     try:
         while True:
             if time.monotonic()>=refresh:
@@ -309,5 +332,8 @@ def main():
                 next_backup=time.monotonic()+3600
             if args.once: break
             time.sleep(10)
-    finally: db.close()
+    finally:
+        stop_monitor.set()
+        if worker: worker.join(timeout=15)
+        db.close()
 if __name__=="__main__": main()
