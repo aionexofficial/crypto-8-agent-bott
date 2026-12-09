@@ -308,7 +308,7 @@ def technical_chart():
 technical_chart()
 
 st.header("Bitget Futures — LONG / SHORT")
-st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
+st.caption("Otomatik sanal LONG / SHORT • 1000 USDT test hesabı • aktif oturum gerekli • STOP yeni işlemleri engeller, açık pozisyon koruması sürer")
 fpath=os.environ.get("AIONEX_BITGET_DB","/tmp/aionex-futures-bitget.sqlite")
 with sqlite3.connect(fpath,timeout=30) as fc:
     futures_init(fc)
@@ -316,11 +316,12 @@ with sqlite3.connect(fpath,timeout=30) as fc:
     fc.execute("INSERT OR IGNORE INTO panel_futures_control VALUES(1,1,0)")
     active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
     if st.button("Futures başlat",disabled=not authorized):
+        db.control("START")
         fc.execute("UPDATE panel_futures_control SET active=1 WHERE id=1")
-        fc.execute("UPDATE futures_account SET halted=0")
+        st.caption("Otomatik tarama açık; risk kilidi varsa korunur.")
     if st.button("Futures durdur / acil durdur",disabled=not authorized):
         fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
-        fc.execute("UPDATE futures_account SET halted=1")
+        # Manual pause is separate from the persistent risk lock.
 @st.cache_data(ttl=900,show_spinner=False)
 def futures_catalog():
     return futures_universe(None)
