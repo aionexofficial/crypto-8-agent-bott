@@ -21,12 +21,14 @@ def request(path,**params):
 
 def get(path,**params):
     if path.endswith("/24hr"):
-        return [{"symbol":x["symbol"],"lastPrice":x["lastPr"],"quoteVolume":x["quoteVolume"],"priceChangePercent":str(float(x.get("change24h") or 0)*100)} for x in request("tickers")]
+        return [{"symbol":x["symbol"],"lastPrice":x["lastPr"],"closeTime":int(x["ts"]),"quoteVolume":x["quoteVolume"],"priceChangePercent":str(float(x.get("change24h") or 0)*100)} for x in request("tickers")]
     symbol=params["symbol"]
     if path.endswith("klines"):
-        rows=request("candles",symbol=symbol,granularity="5m",limit=params.get("limit",250))
+        interval=params.get("interval","5m")
+        granularity,duration={"5m":("5m",300000),"15m":("15m",900000),"1h":("1H",3600000),"4h":("4H",14400000),"1d":("1D",86400000)}[interval]
+        rows=request("candles",symbol=symbol,granularity=granularity,limit=params.get("limit",250))
         now=int(time.time()*1000)
-        return [[int(c[0]),*c[1:6],int(c[0])+299999] for c in sorted(rows,key=lambda c:int(c[0])) if int(c[0])+299999<now]
+        return [[int(c[0]),*c[1:6],int(c[0])+duration-1] for c in sorted(rows,key=lambda c:int(c[0])) if int(c[0])+duration-1<now]
     if path.endswith("bookTicker"):
         b=request("ticker",symbol=symbol)[0]
         return {"bidPrice":b["bidPr"],"askPrice":b["askPr"],"time":int(b["ts"])}
