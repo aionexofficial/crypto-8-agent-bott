@@ -30,6 +30,11 @@ def get(path,**params):
         now=int(time.time()*1000)
         return [[int(c[0]),*c[1:6],int(c[0])+duration-1] for c in sorted(rows,key=lambda c:int(c[0])) if int(c[0])+duration-1<now]
     if path.endswith("bookTicker"):
+        try:
+            from .bitget_ws import quote
+            streamed=quote(symbol)
+            if streamed: return streamed
+        except ImportError: pass
         b=request("ticker",symbol=symbol)[0]
         return {"bidPrice":b["bidPr"],"askPrice":b["askPr"],"time":int(b["ts"])}
     raise ValueError("Unsupported path")
