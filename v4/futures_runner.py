@@ -139,6 +139,11 @@ def tick(db,symbol,allow_entry=True):
         if streak>=3:
             latest=db.execute("SELECT MAX(ts) FROM futures_trades").fetchone()[0]
             if latest and time.time()-latest<3600: return reject("portfolio loss cooldown")
+        from .adaptive import assess
+        learning=assess(db,symbol,sig)
+        decision["learning"]=learning
+        size_factor=min(size_factor,learning["factor"])
+        db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
         margin=min(100*size_factor,equity*.10*size_factor,max(0,equity*.30-exposure))
         if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
         d=1 if sig=="LONG" else -1
