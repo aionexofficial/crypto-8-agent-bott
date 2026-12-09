@@ -103,7 +103,27 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
         db.execute("BEGIN IMMEDIATE")
         if not quote_only:
             db.execute("INSERT OR REPLACE INTO agent_decisions VALUES(?,?,?)",(symbol,time.time(),json.dumps(decision)))
-        db.execute("INSERT OR REPLACE INTO paper_marks VALUES(?,?,?,?)",(symbol,time.time(),bid,ask))
+        previous=db.execute("SELECT ts FROM paper_marks WHERE symbol=?",(symbol,)).fetchone()
+        quote_ts=int(quote["time"])/1000
+        if previous and previous[0]>quote_ts: return
+        db.execute("INSERT OR REPLACE INTO paper_marks VALUES(?,?,?,?)",(symbol,quote_ts,bid,ask))
+        # A monitor tick must never evaluate a new entry after a concurrent close.
+        if quote_only and not db.execute("SELECT 1 FROM futures_positions WHERE symbol=?",(symbol,)).fetchone(): return
+        # Track marked portfolio drawdown even when no new signal is available.
+        cash_now=db.execute("SELECT cash FROM futures_account WHERE id=1").fetchone()[0]
+        equity_now=cash_now
+        complete=True
+        for side,entry,qty,margin,ts,b,a in db.execute("SELECT p.side,p.entry,p.qty,p.margin,m.ts,m.bid,m.ask FROM futures_positions p LEFT JOIN paper_marks m ON p.symbol=m.symbol"):
+            if ts is None or abs(time.time()-ts)>180:
+                complete=False
+                break
+            mark=b if side=="LONG" else a
+            equity_now+=margin+(1 if side=="LONG" else -1)*qty*(mark-entry)-qty*mark*(FEE+SLIP)
+        if complete:
+            peak_now=max(equity_now,db.execute("SELECT value FROM equity_peak WHERE id=1").fetchone()[0])
+            db.execute("UPDATE equity_peak SET value=? WHERE id=1",(peak_now,))
+            if equity_now<=950 or equity_now<=peak_now*.95:
+                db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
         cash,halted=db.execute("SELECT cash,halted FROM futures_account").fetchone()
         pos=db.execute("SELECT side,entry,qty,margin,peak,fee FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
         if pos:
