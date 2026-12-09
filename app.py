@@ -38,6 +38,15 @@ for attr in ("user","experimental_user"):
     except Exception:
         pass
 authorized=bool(owner and identity and hmac.compare_digest(owner,identity))
+# Explicit opt-in for private, single-owner Community Cloud paper deployments.
+# This relies on the hosting platform's access list, not on application identity.
+try:
+    private_paper=st.secrets.get("TRUST_PRIVATE_PAPER_APP",False) is True
+except Exception:
+    private_paper=False
+if not identity and owner and private_paper:
+    authorized=True
+    st.caption("Özel uygulama erişimine güveniliyor • yalnızca sanal işlemler")
 if not authorized:
     if not owner: st.error("OWNER_EMAIL ayarı okunamadı. Secrets kaydını kontrol edin.")
     elif not identity: st.warning("Streamlit oturum e-postası okunamadı. Özel uygulamayı davet edilen hesapla açın.")
