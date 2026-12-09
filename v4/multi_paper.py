@@ -1,0 +1,104 @@
+"""Public-data-only multi-venue paper worker. Separate database; no order APIs."""
+import argparse,sqlite3,time,math
+from .shared_risk import init as risk_init,marked_equity
+from .strategy_select import select
+from .multi_market import VENUES
+FEE=.0006
+SLIP=.0005
+
+def init(db):
+    risk_init(db)
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS multi_control(id INTEGER PRIMARY KEY,active INTEGER);
+    INSERT OR IGNORE INTO multi_control VALUES(1,1);
+    CREATE TABLE IF NOT EXISTS multi_positions(venue TEXT,market TEXT,coin TEXT,side INTEGER,entry REAL,qty REAL,peak REAL,PRIMARY KEY(venue,market));
+    CREATE TABLE IF NOT EXISTS multi_trades(ts REAL,venue TEXT,market TEXT,reason TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
+    """)
+
+def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0):
+    if not all(math.isfinite(x) for x in (bid,ask,ts)) or not 0<bid<=ask or abs(time.time()-ts)>15: return "stale"
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        p=db.execute("SELECT side,entry,qty,peak FROM multi_positions WHERE venue=? AND market=?",(venue,market)).fetchone()
+        equity,peak,halted=db.execute("SELECT equity,peak,halted FROM shared_account WHERE id=1").fetchone()
+        if p:
+            side,entry,qty,best=p
+            price=(bid if side==1 else ask)*(1-side*SLIP)
+            pnl=side*qty*(price-entry)-qty*(entry+price)*FEE
+            gain=side*(price-entry)/entry
+            best=max(best,gain)
+            previous=db.execute("SELECT ts FROM shared_marks WHERE venue=? AND symbol=?",(venue,coin)).fetchone()
+            if previous and previous[0]>ts: return "old mark"
+            db.execute("UPDATE multi_positions SET peak=? WHERE venue=? AND market=?",(best,venue,market))
+            db.execute("INSERT OR REPLACE INTO shared_marks VALUES(?,?,?,?)",(venue,coin,pnl,ts))
+            reason="STOP" if gain<=-.01 else "TARGET" if gain>=.025 else "TRAIL" if best>=.012 and best-gain>=.006 else None
+            if reason:
+                db.execute("DELETE FROM multi_positions WHERE venue=? AND market=?",(venue,market))
+                db.execute("DELETE FROM shared_positions WHERE venue=? AND symbol=?",(venue,coin))
+                db.execute("DELETE FROM shared_marks WHERE venue=? AND symbol=?",(venue,coin))
+                db.execute("INSERT INTO shared_results VALUES(?,?)",(time.time(),pnl))
+                db.execute("INSERT INTO multi_trades VALUES(?,?,?,?,?)",(time.time(),venue,market,reason,pnl))
+                equity+=pnl
+                db.execute("UPDATE shared_account SET equity=? WHERE id=1",(equity,))
+            marked=marked_equity(db,equity)
+            if marked is not None:
+                peak=max(peak,marked)
+                db.execute("UPDATE shared_account SET peak=?,halted=CASE WHEN ?<=950 OR ?<=?*.95 THEN 1 ELSE halted END WHERE id=1",(peak,marked,marked,peak))
+            return reason or "HOLD"
+        if decision not in ("LONG","SHORT") or not candle: return "WAIT"
+        if halted or not db.execute("SELECT active FROM multi_control WHERE id=1").fetchone()[0]: return "paused"
+        marked=marked_equity(db,equity)
+        if marked is None: return "missing marks"
+        budget=min(marked,equity)
+        loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM shared_results WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
+        if budget<=950 or budget<=peak*.95 or loss>=budget*.03 or (ask-bid)/bid>.002: return "risk"
+        if db.execute("SELECT 1 FROM shared_positions WHERE symbol=?",(coin,)).fetchone(): return "duplicate coin"
+        if db.execute("SELECT 1 FROM multi_seen WHERE venue=? AND market=? AND candle=?",(venue,market,candle)).fetchone(): return "duplicate candle"
+        gross=db.execute("SELECT COALESCE(SUM(notional),0) FROM shared_positions").fetchone()[0]
+        size=min(100,budget*.1,budget*.3-gross)
+        if size<10: return "exposure"
+        side=1 if decision=="LONG" else -1
+        entry=(ask if side==1 else bid)*(1+side*SLIP)
+        qty=size/entry
+        db.execute("INSERT INTO shared_positions VALUES(?,?,?,?,?)",(venue,coin,size,size,time.time()))
+        db.execute("INSERT INTO shared_marks VALUES(?,?,?,?)",(venue,coin,-size*FEE*2,ts))
+        db.execute("INSERT INTO multi_positions VALUES(?,?,?,?,?,?,0)",(venue,market,coin,side,entry,qty))
+        db.execute("INSERT OR REPLACE INTO multi_seen VALUES(?,?,?)",(venue,market,candle))
+        return decision
+
+def main():
+    import ccxt
+    p=argparse.ArgumentParser();p.add_argument("--db",default="multi-paper.sqlite");p.add_argument("--control",choices=["start","stop"]);a=p.parse_args()
+    db=sqlite3.connect(a.db,timeout=30);init(db)
+    if a.control:
+        with db: db.execute("UPDATE multi_control SET active=? WHERE id=1",(int(a.control=="start"),))
+        return
+    exchanges={};offset={}
+    while True:
+        for venue in VENUES:
+            try:
+                if venue not in exchanges:
+                    ex=getattr(ccxt,venue)({"enableRateLimit":True,"timeout":5000,"options":{"defaultType":"swap"}})
+                    ex.load_markets();exchanges[venue]=ex
+                ex=exchanges[venue]
+                markets=[s for s,m in ex.markets.items() if m.get("swap") and m.get("linear") and m.get("settle")=="USDT" and m.get("active") is not False]
+                if not markets: continue
+                active=[x[0] for x in db.execute("SELECT market FROM multi_positions WHERE venue=?",(venue,))]
+                i=offset.get(venue,0);batch=[markets[(i+j)%len(markets)] for j in range(min(3,len(markets)))];offset[venue]=(i+3)%len(markets)
+                for market in dict.fromkeys(active+batch):
+                    try:
+                        decision="WAIT";candle=0
+                        if market not in active:
+                            rows=ex.fetch_ohlcv(market,"5m",limit=250)
+                            now=time.time()*1000
+                            rows=[x for x in rows if x[0]+300000<=now]
+                            if len(rows)>=200 and now-rows[-1][0]<=660000:
+                                decision=select([x[4] for x in rows],[x[5] for x in rows])["decision"];candle=rows[-1][0]
+                        t=ex.fetch_ticker(market)
+                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle)
+                        print(venue,market,result,flush=True)
+                    except Exception as e: print(venue,market,type(e).__name__,flush=True)
+            except Exception as e: print(venue,type(e).__name__,flush=True)
+        time.sleep(2)
+if __name__=="__main__": main()
