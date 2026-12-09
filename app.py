@@ -24,15 +24,26 @@ st.caption("PAPER TRADING • 8 AGENTS • FUTURES / ARBITRAGE / SOLANA")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
-# Passwordless access: authenticated Streamlit identity plus explicit owner allowlist.
+# Community Cloud viewer identity; legacy fallback for older Streamlit releases.
 try:
     owner=str(st.secrets.get("OWNER_EMAIL","")).strip().lower()
-    identity=str(getattr(st.user,"email","") or "").strip().lower()
 except Exception:
-    owner,identity="",""
+    owner=""
+identity=""
+for attr in ("user","experimental_user"):
+    try:
+        viewer=getattr(st,attr)
+        identity=str(getattr(viewer,"email","") or "").strip().lower()
+        if identity: break
+    except Exception:
+        pass
 authorized=bool(owner and identity and hmac.compare_digest(owner,identity))
 if not authorized:
-    st.info("Yönetim için uygulamayı Private yapın ve Secrets içinde OWNER_EMAIL tanımlayın. Streamlit hesabınızla giriş yapın; panel şifresi gerekmez.")
+    if not owner: st.error("OWNER_EMAIL ayarı okunamadı. Secrets kaydını kontrol edin.")
+    elif not identity: st.warning("Streamlit oturum e-postası okunamadı. Özel uygulamayı davet edilen hesapla açın.")
+    else: st.warning("Oturum hesabı OWNER_EMAIL ile eşleşmiyor.")
+else:
+    st.success("Yönetici erişimi doğrulandı.")
 try:
     tg_token=st.secrets.get("TELEGRAM_BOT_TOKEN","")
     tg_chat=st.secrets.get("TELEGRAM_CHAT_ID","")
