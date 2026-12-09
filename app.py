@@ -19,38 +19,40 @@ st.markdown("""<style>
 .block-container {padding-top:2rem;padding-bottom:3rem}
 @media(max-width:600px){.block-container{padding-left:1rem;padding-right:1rem}}
 </style>""",unsafe_allow_html=True)
-st.title("AIONEX | Trading Terminal V11")
-st.caption("PAPER TRADING • 8 AGENTS • FUTURES / ARBITRAGE / SOLANA")
+st.title("AIONEX")
+st.caption("Trading Terminal • Sanal işlem")
 st.caption("Ücretsiz Streamlit modu • yalnızca sanal işlemler")
 
-from v4.futures_runner import get as market_get
-@st.cache_data(ttl=30,show_spinner=False)
-def market_overview():
-    ticks=market_get("/fapi/v1/ticker/24hr")
-    marks={x["symbol"]:x for x in market_get("/fapi/v1/premiumIndex")}
-    rows=[]
-    for t in ticks:
-        symbol=t["symbol"]
-        if not symbol.endswith("USDT") or symbol not in marks: continue
-        m=marks[symbol]
-        if abs(time.time()*1000-int(t["closeTime"]))>120000: continue
-        rows.append({"Coin":symbol,"Fiyat":float(t["lastPrice"]),"24s %":float(t["priceChangePercent"]),"Hacim USDT":float(t["quoteVolume"]),"24s yüksek":float(t["highPrice"]),"24s düşük":float(t["lowPrice"]),"Mark":float(m["markPrice"]),"Funding %":float(m["lastFundingRate"])*100})
-    return rows
-@st.fragment(run_every=30)
-def overview_panel():
-    st.subheader("Canlı piyasa radarı")
-    try:
-        rows=market_overview()
-        if not rows: raise ValueError("Güncel veri yok")
-        for coin in ("BTCUSDT","ETHUSDT","SOLUSDT"):
-            t=next((x for x in rows if x["Coin"]==coin),None)
-            if t: st.metric(coin,f'{t["Fiyat"]:,.4f} USDT',f'{t["24s %"]:+.2f}%')
-        tabs=st.tabs(["Hacim","Yükselenler","Düşenler"])
-        for tab,key,reverse in zip(tabs,["Hacim USDT","24s %","24s %"],[True,True,False]):
-            with tab: st.dataframe(sorted(rows,key=lambda x:x[key],reverse=reverse)[:20],hide_index=True)
-        st.caption("Binance USD-M • 30 saniye yenileme hedefi • funding gösterge amaçlı, sanal bakiyeye uygulanmaz")
-    except Exception as e: st.warning("Piyasa radarı: veri alınamadı ("+type(e).__name__+")")
-overview_panel()
+# Public market overview uses independent exchange feeds; never substitutes execution prices.
+import requests
+@st.cache_data(ttl=45,show_spinner=False)
+def headline_quotes():
+    errors=[]
+    for venue,url in [("OKX","https://www.okx.com/api/v5/market/tickers?instType=SWAP"),("Bybit","https://api.bybit.com/v5/market/tickers?category=linear")]:
+        try:
+            response=requests.get(url,timeout=6);response.raise_for_status();payload=response.json()
+            if venue=="OKX":
+                rows={x["instId"]: (float(x["last"]),float(x["open24h"])) for x in payload["data"] if x["instId"] in ["BTC-USDT-SWAP","ETH-USDT-SWAP","SOL-USDT-SWAP"] and abs(time.time()*1000-int(x["ts"]))<180000}
+                result=[(c,*rows[c+"-USDT-SWAP"]) for c in ("BTC","ETH","SOL") if c+"-USDT-SWAP" in rows]
+            else:
+                if abs(time.time()*1000-int(payload["time"]))>180000: raise ValueError("Stale response")
+                rows={x["symbol"]: (float(x["lastPrice"]),float(x["prevPrice24h"])) for x in payload["result"]["list"] if x["symbol"] in ["BTCUSDT","ETHUSDT","SOLUSDT"]}
+                result=[(c,*rows[c+"USDT"]) for c in ("BTC","ETH","SOL") if c+"USDT" in rows]
+            if len(result)==3 and all(p>0 and o>0 for _,p,o in result): return venue,result,errors
+        except Exception as e: errors.append(venue+": "+type(e).__name__)
+    return None,[],errors
+@st.fragment(run_every=45)
+def headline_panel():
+    venue,rows,errors=headline_quotes()
+    st.subheader("Piyasa")
+    if rows:
+        for coin,price,opening in rows:
+            st.metric(coin,f"{price:,.2f} USDT",f"{(price/opening-1)*100:+.2f}%")
+        st.caption(venue+" perpetual • 45 sn yenileme")
+    else: st.caption("Piyasa verisi geçici olarak kullanılamıyor.")
+    if errors:
+        with st.expander("Bağlantı ayrıntıları"): st.write(errors)
+headline_panel()
 
 st.subheader("Global borsa radarı")
 try:
@@ -58,8 +60,9 @@ try:
     import math
     from concurrent.futures import ThreadPoolExecutor
     defaults=["binance","bybit","okx","bitget","gate","mexc","kucoin","kraken","coinbase","htx","bingx","hyperliquid"]
-    venues=st.multiselect("Borsalar (aynı anda en fazla 12)",ccxt.exchanges,default=[x for x in defaults if x in ccxt.exchanges],max_selections=12)
-    kind=st.radio("Piyasa türü",["Spot","USDT perpetual"],horizontal=True)
+    with st.expander("Piyasa ayarları",expanded=False):
+        venues=st.multiselect("Borsalar (aynı anda en fazla 12)",ccxt.exchanges,default=[x for x in defaults if x in ccxt.exchanges],max_selections=12)
+        kind=st.radio("Piyasa türü",["Spot","USDT perpetual"],horizontal=True)
     @st.cache_data(ttl=900,show_spinner=False)
     def discover_coins(ids,kind):
         def one(eid):
@@ -200,7 +203,8 @@ def panel():
     st.dataframe(state["quotes"])
     st.subheader("Solana gözlem")
     st.dataframe(state["solana"])
-    st.write(state["errors"])
+    if state["errors"]:
+        with st.expander("Tarama bağlantı ayrıntıları"): st.write(state["errors"])
     st.caption("Balina göstergesi hesap yoğunluğudur, transfer takibi değildir. Hype göstergesi hacim/likidite oranıdır, sosyal medya analizi değildir.")
     st.subheader("8 ajan")
     st.write("Scanner: fiyatlar | Risk: limitler | Sniper: sanal dolum | Whale: hesap yoğunluğu | Rug: kısmi RPC | Exit: iki taraflı arbitraj | Hype: hacim göstergesi | Manager: raporlar")
