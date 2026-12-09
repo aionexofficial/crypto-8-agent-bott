@@ -2,6 +2,9 @@ import streamlit as st
 import requests
 import pandas as pd
 import time
+import threading
+import json
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 def get(path,params):
@@ -10,6 +13,32 @@ def get(path,params):
     j=r.json()
     if j.get("code")!="0": raise ValueError("Exchange response")
     return j["data"]
+
+@st.cache_resource
+def liquidation_feed():
+    import websocket
+    lock=threading.Lock()
+    events=deque(maxlen=500)
+    status={"connected":False}
+    def worker():
+        while True:
+            try:
+                def opened(ws):
+                    ws.send(json.dumps({"op":"subscribe","args":["allLiquidation.BTCUSDT","allLiquidation.ETHUSDT","allLiquidation.SOLUSDT"]}))
+                def message(ws,raw):
+                    msg=json.loads(raw)
+                    with lock:
+                        if msg.get("op")=="subscribe": status["connected"]=msg.get("success") is True
+                        if msg.get("topic","").startswith("allLiquidation."):
+                            for x in msg.get("data",[]):
+                                events.append({"UTC":pd.to_datetime(int(x["T"]),unit="ms",utc=True),"Coin":x["s"],"Pozisyon yönü":x["S"],"Miktar":float(x["v"]),"İflas fiyatı":float(x["p"])})
+                websocket.WebSocketApp("wss://stream.bybit.com/v5/public/linear",on_open=opened,on_message=message).run_forever(ping_interval=20,ping_timeout=10)
+            except Exception: pass
+            finally:
+                with lock: status["connected"]=False
+            time.sleep(15)
+    threading.Thread(target=worker,daemon=True,name="public-liquidations").start()
+    return lock,events,status
 
 @st.cache_data(ttl=10,show_spinner=False)
 def snapshot():
@@ -102,6 +131,17 @@ def terminal():
             df=pd.DataFrame(radar).sort_values("Puan",ascending=False).head(80)
             st.altair_chart(alt.Chart(df).mark_circle(opacity=.75).encode(x="Momentum:Q",y=alt.Y("Hacim:Q",scale=alt.Scale(type="log")),size="Puan:Q",color=alt.condition("datum.Momentum >= 0",alt.value("#52d6a0"),alt.value("#ef6464")),tooltip=["Coin","Momentum","Hacim","Puan"]).properties(height=260).interactive(),use_container_width=True)
             st.caption("Puan, mutlak 24 saatlik hareket ve yaklaşık USDT hacminden hesaplanır; işlem sinyali veya başarı olasılığı değildir.")
+    st.markdown("**Likidasyon akışı • Bybit**")
+    liq_status="Bağlantı bekleniyor"
+    try:
+        lock,events,status=liquidation_feed()
+        with lock:
+            liquidations=list(events)
+            liq_status="Abonelik açık" if status["connected"] else "Bağlantı bekleniyor"
+        st.caption(liq_status+" • BTC / ETH / SOL • WebSocket")
+        if liquidations: st.dataframe(pd.DataFrame(liquidations[-30:][::-1]),hide_index=True)
+        else: st.caption("Henüz likidasyon olayı alınmadı.")
+    except ImportError: st.caption("WebSocket bağımlılığı kurulmadı.")
     st.markdown("**8 ajan • canlı analiz durumu**")
     fresh_book=bool(books and abs(now-int(books[0]["ts"]))<60000)
     fresh_candles=bool(candles and abs(now-int(candles[0][0]))<120000)
@@ -111,7 +151,7 @@ def terminal():
         ("03 Trend","Mum verisi hazır" if fresh_candles else "Veri bekliyor"),
         ("04 Emir defteri","Derinlik verisi hazır" if fresh_book else "Veri bekliyor"),
         ("05 İşlem akışı",f"{len(recent)} güncel işlem"),
-        ("06 Likidasyon","Bağlantı henüz kurulmadı"),
+        ("06 Likidasyon",liq_status),
         ("07 Risk kontrolü","İşlem motorundan telemetri bekleniyor"),
         ("08 Portföy / emir motoru","İşlem motorundan telemetri bekleniyor"),
     ]
