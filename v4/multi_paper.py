@@ -82,9 +82,12 @@ def main():
     if a.control:
         with db: db.execute("UPDATE multi_control SET active=? WHERE id=1",(int(a.control=="start"),))
         return
-    exchanges={};offset={}
-    while True:
-        for venue in VENUES:
+    db.close()
+    from concurrent.futures import ThreadPoolExecutor
+    def venue_worker(venue):
+        db=sqlite3.connect(a.db,timeout=30)
+        exchanges={};offset={}
+        while True:
             try:
                 if venue not in exchanges:
                     ex=getattr(ccxt,venue)({"enableRateLimit":True,"timeout":5000,"options":{"defaultType":"swap"}})
@@ -113,5 +116,9 @@ def main():
                         print(venue,market,result,flush=True)
                     except Exception as e: print(venue,market,type(e).__name__,flush=True)
             except Exception as e: print(venue,type(e).__name__,flush=True)
-        time.sleep(2)
+
+            time.sleep(2)
+    with ThreadPoolExecutor(max_workers=len(VENUES)) as pool:
+        futures=[pool.submit(venue_worker,v) for v in VENUES]
+        for future in futures:future.result()
 if __name__=="__main__": main()
