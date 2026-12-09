@@ -213,6 +213,15 @@ def tick(db,symbol,allow_entry=True):
         margin=notional/lev
         qty=notional/entry
         fee=notional*FEE
+        if os.environ.get("PAPER_EXCHANGE")=="bitget":
+            try:
+                from .execution import book_fill
+                book=bitget_feed.request("merge-depth",symbol=symbol,limit="20")
+                estimated=book_fill(book["asks" if d==1 else "bids"],qty)
+                if estimated is None or abs(estimated/entry-1)>.002: return reject("insufficient order book liquidity")
+                entry=estimated*(1+d*SLIP)
+                qty=notional/entry
+            except Exception: return reject("order book unavailable")
         gross=db.execute("SELECT COALESCE(SUM(qty*entry),0) FROM futures_positions").fetchone()[0]
         if gross+notional>equity*.30 or cash<margin+fee: return reject("notional exposure limit")
         from .execution import atr_stop
