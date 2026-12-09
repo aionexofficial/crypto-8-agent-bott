@@ -68,7 +68,7 @@ def snapshot():
 @st.fragment(run_every=3)
 def terminal():
     st.markdown("### AIONEX / LIVE COMMAND")
-    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar","Borsalar","3D Likidite"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
+    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar","Borsalar","3D Likidite","Korelasyon"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
     quality=st.selectbox("3D grafik kalitesi",["Ultra HD","Dengeli","Mobil hafif"],key="aionex_3d_quality")
     height={"Ultra HD":680,"Dengeli":480,"Mobil hafif":360}[quality]
     ratio={"Ultra HD":2,"Dengeli":1.5,"Mobil hafif":1}[quality]
@@ -218,6 +218,23 @@ def terminal():
             st.plotly_chart(fig,use_container_width=True,key="live_sphere",config=config)
             st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
 
+    if page=="Korelasyon":
+        import math
+        import plotly.graph_objects as go
+        symbols=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True)[:12])
+        nodes,edges=correlation_snapshot(symbols)
+        pos={s:(math.cos(i*2.39996)*math.sqrt(1-z*z),math.sin(i*2.39996)*math.sqrt(1-z*z),z) for i,s in enumerate(nodes) for z in [1-2*(i+.5)/len(nodes)]}
+        fig=go.Figure()
+        for a,b,c in edges:
+            x,y,z=zip(pos[a],pos[b])
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="lines",line=dict(color="#22cc99" if c>0 else "#ff4569",width=2+abs(c)*4),text=[f"{a} / {b}: {c:.2f}"]*2,hoverinfo="text",showlegend=False))
+        if nodes:
+            x,y,z=zip(*(pos[s] for s in nodes))
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=nodes,marker=dict(size=7,color="#80bfff"),showlegend=False))
+            fig.update_layout(template="plotly_dark",height=height,uirevision="correlation",margin=dict(l=0,r=0,t=0,b=0))
+            st.plotly_chart(fig,use_container_width=True,config=config,key="correlation_network")
+        else: st.warning("Yeterli güncel mum verisi yok.")
+        st.caption("Son 60 eşleşen kapanmış 5 dk mumun getiri korelasyonu • yeşil pozitif, kırmızı negatif • mutlak korelasyon ≥ 0.70 • 60 sn önbellek • konumlar görsel yerleşimdir.")
     if page=="3D Likidite":
         import plotly.graph_objects as go
         import math
@@ -304,3 +321,8 @@ def liquidity_snapshot(symbols):
         except Exception: return symbol,None
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(fetch,symbols))
+
+@st.cache_data(ttl=60,show_spinner=False)
+def correlation_snapshot(symbols):
+    from v4.correlation_network import network
+    return network(symbols)
