@@ -21,7 +21,7 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q app.py pro_terminal.py v4
       - name: Test adaptive learning
-        run: python -m unittest v4.test_adaptive v4.test_market_context
+        run: python -m unittest v4.test_adaptive v4.test_market_context v4.test_execution
       - name: Test paper engine with deterministic market fixture
         run: |
           python - <<'PY'
