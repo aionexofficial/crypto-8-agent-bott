@@ -3,6 +3,8 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.request import urlopen
 import webbrowser
+import asyncio
+import websockets
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"AIONEX"
 DATA.mkdir(exist_ok=True,parents=True)
@@ -38,7 +40,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(data)
         except Exception:self.send_error(503)
     def log_message(self,*args):pass
+async def stream(ws):
+    while True:
+        try:
+            await ws.send(json.dumps(await asyncio.to_thread(snapshot)))
+            await asyncio.sleep(.5)
+        except websockets.exceptions.ConnectionClosed:
+            return
+async def socket_server():
+    async with websockets.serve(stream,"127.0.0.1",8766,origins=["http://127.0.0.1:8765"]):
+        await asyncio.Future()
 if __name__=="__main__":
+    threading.Thread(target=lambda:asyncio.run(socket_server()),daemon=True).start()
     server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
     threading.Thread(target=feed,daemon=True).start()
     webbrowser.open("http://127.0.0.1:8765")
