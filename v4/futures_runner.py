@@ -167,6 +167,7 @@ def main():
     symbols=SYMBOLS
     refresh=0
     offset=0
+    next_backup=0
     try:
         while True:
             if time.monotonic()>=refresh:
@@ -185,6 +186,12 @@ def main():
                     print(symbol,status,flush=True)
                 with db:
                     db.execute("INSERT OR REPLACE INTO worker_health VALUES(?,?,?)",(symbol,time.time(),status))
+            if time.monotonic()>=next_backup and os.environ.get("PAPER_BACKUP_DIR"):
+                try:
+                    from .backup import backup
+                    backup(db,os.environ["PAPER_BACKUP_DIR"])
+                except Exception as e: print("backup",str(e),flush=True)
+                next_backup=time.monotonic()+3600
             if args.once: break
             time.sleep(10)
     finally: db.close()
