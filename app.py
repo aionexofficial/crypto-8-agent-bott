@@ -60,7 +60,24 @@ try:
     defaults=["binance","bybit","okx","bitget","gate","mexc","kucoin","kraken","coinbase","htx","bingx","hyperliquid"]
     venues=st.multiselect("Borsalar (aynı anda en fazla 12)",ccxt.exchanges,default=[x for x in defaults if x in ccxt.exchanges],max_selections=12)
     kind=st.radio("Piyasa türü",["Spot","USDT perpetual"],horizontal=True)
-    coin=st.selectbox("Karşılaştırılacak coin",["BTC","ETH","SOL","XRP","BNB"],key="global_coin")
+    @st.cache_data(ttl=900,show_spinner=False)
+    def discover_coins(ids,kind):
+        def one(eid):
+            try:
+                ex=getattr(ccxt,eid)({"enableRateLimit":True,"timeout":8000,"options":{"defaultType":"swap" if kind!="Spot" else "spot"}})
+                markets=ex.load_markets()
+                coins={m["base"] for m in markets.values() if m.get("base") and m.get("quote")=="USDT" and m.get("active") is not False and (m.get("spot") if kind=="Spot" else m.get("swap") and m.get("linear") and m.get("settle")=="USDT")}
+                return eid,sorted(coins),None
+            except Exception as e: return eid,[],type(e).__name__
+        with ThreadPoolExecutor(max_workers=4) as pool: return list(pool.map(one,ids))
+    catalog=discover_coins(tuple(venues),kind) if venues else []
+    coins=sorted({c for _,items,_ in catalog for c in items})
+    st.caption(f"{len(coins)} farklı coin • seçili borsalardaki aktif USDT piyasaları • liste 15 dakikada yenilenir")
+    with st.expander("Borsa bazında coin listeleri"):
+        for eid,items,error in catalog:
+            st.write(eid, len(items), error or "")
+            if items: st.text(", ".join(items))
+    coin=st.selectbox("Tüm coinlerde ara",coins,index=coins.index("BTC") if "BTC" in coins else (0 if coins else None),key="global_coin")
     @st.cache_data(ttl=90,show_spinner=False)
     def global_quotes(ids,kind,coin):
         def one(eid):
@@ -79,7 +96,7 @@ try:
         with ThreadPoolExecutor(max_workers=4) as pool: return list(pool.map(one,ids))
     @st.fragment(run_every=90)
     def global_view():
-        if venues:
+        if venues and coin:
             rows=global_quotes(tuple(venues),kind,coin)
             st.dataframe(rows,hide_index=True)
             st.caption("90 saniye yenileme hedefi • yalnızca halka açık veri • borsa hataları ayrı gösterilir • gerçek emir yok")
