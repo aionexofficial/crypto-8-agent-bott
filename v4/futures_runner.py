@@ -37,6 +37,8 @@ def init(db):
     CREATE TABLE IF NOT EXISTS shock_cooldown(symbol TEXT PRIMARY KEY, until REAL);
     CREATE TABLE IF NOT EXISTS position_risk(symbol TEXT PRIMARY KEY, stop REAL, funding REAL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS margin_meta(symbol TEXT PRIMARY KEY, leverage INTEGER, funding_slot INTEGER);
+    CREATE TABLE IF NOT EXISTS strategy_positions(symbol TEXT PRIMARY KEY, strategy TEXT);
+    CREATE TABLE IF NOT EXISTS strategy_results(ts REAL, strategy TEXT, pnl REAL);
     CREATE TABLE IF NOT EXISTS partial_profit(symbol TEXT PRIMARY KEY, realized REAL);
     CREATE TABLE IF NOT EXISTS equity_peak(id INTEGER PRIMARY KEY, value REAL);
     INSERT OR IGNORE INTO equity_peak VALUES(1,1000);
@@ -159,6 +161,10 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM position_open_times WHERE symbol=?",(symbol,))
                 db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee+(partial[0] if partial else 0)-(risk[1] if risk else 0)))
+                strategy_row=db.execute("SELECT strategy FROM strategy_positions WHERE symbol=?",(symbol,)).fetchone()
+                if strategy_row:
+                    db.execute("INSERT INTO strategy_results VALUES(?,?,?)",(time.time(),strategy_row[0],pnl-fee+(partial[0] if partial else 0)-(risk[1] if risk else 0)))
+                db.execute("DELETE FROM strategy_positions WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM partial_profit WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM position_risk WHERE symbol=?",(symbol,))
             return
@@ -226,6 +232,11 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
             latest=db.execute("SELECT MAX(ts) FROM futures_trades").fetchone()[0]
             if latest and time.time()-latest<3600: return reject("portfolio loss cooldown")
         from .adaptive import assess
+        from .strategy_guard import assess_strategy
+        guard=assess_strategy(db,decision.get("strategy","none"),time.time())
+        decision["strategy_guard"]=guard
+        if guard["factor"]==0: return reject("strategy cooldown")
+        size_factor=min(size_factor,guard["factor"])
         learning=assess(db,symbol,sig)
         decision["learning"]=learning
         size_factor=min(size_factor,learning["factor"])
@@ -257,6 +268,7 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
         from .execution import atr_stop
         stop=atr_stop(closed)
         db.execute("INSERT OR REPLACE INTO position_risk VALUES(?,?,0)",(symbol,stop))
+        db.execute("INSERT OR REPLACE INTO strategy_positions VALUES(?,?)",(symbol,decision.get("strategy","none")))
         decision["atr_stop"]=stop
         db.execute("INSERT OR REPLACE INTO margin_meta VALUES(?,?,?)",(symbol,lev,int(time.time()*1000)))
         decision["leverage"]=lev
