@@ -374,6 +374,9 @@ def futures_view():
         active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
         pnl=fc.execute("SELECT COALESCE(SUM(pnl),0) FROM futures_trades").fetchone()[0]
         st.write("Futures:", "Aktif" if active else "Durdu")
+        from v4.bitget_ws import status as ws_status
+        connection,subscriptions,fresh_quotes=ws_status()
+        st.caption(f"WebSocket: {connection} • Abonelik: {subscriptions} • Güncel fiyat: {fresh_quotes} • REST yedek aktif")
         marks=fc.execute("SELECT COUNT(*),MAX(ts) FROM paper_marks WHERE ts>=?",(time.time()-180,)).fetchone()
         st.caption("Bitget • son 180 saniyede güncel fiyat alınan coin: "+str(marks[0]))
         if not marks[0]: st.warning("Canlı fiyat doğrulanmadı; yeni işlem için güncel veri gerekli.")
