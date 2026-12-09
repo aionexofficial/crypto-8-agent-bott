@@ -13,6 +13,10 @@ from v4.multi_paper import init
 with sqlite3.connect(DB) as db:init(db)
 state={"markets":[],"updated":0,"error":"Connecting"}
 lock=threading.Lock()
+def candles():
+    with urlopen("https://api.bitget.com/api/v2/mix/market/candles?symbol=BTCUSDT&productType=USDT-FUTURES&granularity=5m&limit=100",timeout=10) as f:
+        rows=json.load(f)["data"]
+    return sorted([dict(time=int(x[0])//1000,open=float(x[1]),high=float(x[2]),low=float(x[3]),close=float(x[4])) for x in rows],key=lambda x:x["time"])
 def feed():
     while True:
         try:
@@ -22,6 +26,10 @@ def feed():
             with lock:state.update(markets=sorted(rows,key=lambda x:-x["volume"]),updated=time.time(),error="")
         except Exception as e:
             with lock:state["error"]=str(e)
+        try:
+            bars=candles()
+            with lock:state["candles"]=bars
+        except Exception:pass
         time.sleep(3)
 def snapshot():
     with lock:out=dict(state)
