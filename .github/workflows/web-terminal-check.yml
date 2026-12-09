@@ -1,0 +1,14 @@
+name: Windows WebGL terminal
+on: [push, workflow_dispatch]
+jobs:
+  browser:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install "websockets>=14,<16" ccxt playwright
+      - run: python -m playwright install chromium
+      - run: python -m compileall -q web_terminal.py v4
+      - run: python tests_web_terminal.py
