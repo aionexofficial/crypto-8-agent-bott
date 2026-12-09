@@ -36,11 +36,16 @@ def init(db):
     CREATE TABLE IF NOT EXISTS futures_seen(symbol TEXT PRIMARY KEY,candle INTEGER);
     """)
 def tick(db,symbol):
-    candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
+    candle_error=None
+    try:
+        candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
+    except Exception as e:
+        candles=[]
+        candle_error=type(e).__name__+": "+str(e)[:120]
     now=int(time.time()*1000)
     closed=[c for c in candles if int(c[6])<now]
     fresh=len(closed)>=200 and now-int(closed[-1][6])<=360000
-    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":"stale candles"}
+    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":candle_error or "stale candles"}
     sig=decision["decision"]
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     now=int(time.time()*1000)
@@ -71,25 +76,31 @@ def tick(db,symbol):
                 db.execute("DELETE FROM position_open_times WHERE symbol=?",(symbol,))
                 db.execute("INSERT INTO futures_trades VALUES(?,?,?,?,?)",(time.time(),symbol,side,reason,pnl-fee))
             return
-        if not fresh: return
+        def reject(reason):
+            decision["execution"]=reason
+            db.execute("UPDATE agent_decisions SET payload=? WHERE symbol=?",(json.dumps(decision),symbol))
+        if not fresh: return reject("stale candles")
         seen=db.execute("SELECT candle FROM futures_seen WHERE symbol=?",(symbol,)).fetchone()
         candle=int(closed[-1][0])
-        if seen and seen[0]==candle: return
+        if seen and seen[0]==candle: return reject("already evaluated candle")
         db.execute("INSERT OR REPLACE INTO futures_seen VALUES(?,?)",(symbol,candle))
         loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM futures_trades WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
         exposure=db.execute("SELECT COALESCE(SUM(margin),0) FROM futures_positions").fetchone()[0]
         equity=cash+exposure
         for side,entry,qty,ts,b,a in db.execute("SELECT p.side,p.entry,p.qty,m.ts,m.bid,m.ask FROM futures_positions p LEFT JOIN paper_marks m ON p.symbol=m.symbol"):
-            if ts is None or time.time()-ts>180: return
+            if ts is None or time.time()-ts>180: return reject("stale portfolio mark")
             mark=b if side=="LONG" else a
             equity+=(1 if side=="LONG" else -1)*qty*(mark-entry)-qty*mark*(FEE+SLIP)
         if equity<=0: return
         if equity<=950:
             db.execute("UPDATE futures_account SET halted=1 WHERE id=1")
             return
-        if halted or sig=="WAIT" or loss>=.03*equity or (ask-bid)/bid>.002: return
+        if halted: return reject("risk halt")
+        if sig=="WAIT": return reject("no consensus")
+        if loss>=.03*equity: return reject("daily loss limit")
+        if (ask-bid)/bid>.002: return reject("spread too wide")
         margin=min(100,equity*.10,max(0,equity*.30-exposure))
-        if margin<=0 or cash<margin*(1+FEE): return
+        if margin<=0 or cash<margin*(1+FEE): return reject("exposure or cash limit")
         d=1 if sig=="LONG" else -1
         entry=(ask if d==1 else bid)*(1+d*SLIP)
         qty=margin/entry
@@ -114,14 +125,17 @@ def main():
         db.execute("INSERT OR IGNORE INTO paper_venue VALUES(1,?)",(venue,))
     symbols=SYMBOLS
     refresh=0
+    offset=0
     try:
         while True:
             if time.monotonic()>=refresh:
-                try: symbols=universe()
+                try: symbols=universe(None)
                 except Exception as e: print("universe",type(e).__name__,flush=True)
                 refresh=time.monotonic()+900
             active=[x[0] for x in db.execute("SELECT symbol FROM futures_positions")]
-            for symbol in dict.fromkeys([*active,*symbols]):
+            batch=[symbols[(offset+i)%len(symbols)] for i in range(min(20,len(symbols)))] if symbols else []
+            offset=(offset+len(batch))%len(symbols) if symbols else 0
+            for symbol in dict.fromkeys([*active,*batch]):
                 try:
                     tick(db,symbol)
                     status="cycle completed"
