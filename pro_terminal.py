@@ -240,7 +240,7 @@ def terminal():
         fig.update_layout(template="plotly_dark",height=height,uirevision="live-depth",margin=dict(l=0,r=0,t=0,b=0),scene=dict(xaxis=dict(title="Coin",tickvals=list(range(len(rows))),ticktext=[s for s,_ in rows]),yaxis_title="Orta fiyata uzaklık (bps)",zaxis_title="log10(1 + USDT emir tutarı)"))
         if any(len(t.x) for t in fig.data): st.plotly_chart(fig,use_container_width=True,config=config,key="live_depth_3d")
         else: st.warning("Güncel emir derinliği alınamadı.")
-        st.caption("En yüksek hacimli 12 piyasa • ilk 20 emir seviyesi • 3 saniye yenileme hedefi • 15 saniyeden eski veri gösterilmez. Bekleyen emirler gerçekleşmiş işlem veya likidasyon değildir.")
+        st.caption("En yüksek hacimli 12 piyasa • WebSocket 15 seviye / REST 20 seviye • 3 saniye ekran yenileme hedefi • 15 saniyeden eski veri gösterilmez. Bekleyen emirler gerçekleşmiş işlem veya likidasyon değildir.")
 
     if page=="Likidasyon":
         st.markdown("**Likidasyon akışı • Bybit**")
@@ -296,7 +296,10 @@ def multi_snapshot():
 
 @st.cache_data(ttl=3,show_spinner=False)
 def liquidity_snapshot(symbols):
+    from v4.depth_ws import snapshots
+    live=snapshots(symbols)
     def fetch(symbol):
+        if symbol in live: return symbol,live[symbol]
         try: return symbol,bitget_request("merge-depth",symbol=symbol,limit="20")
         except Exception: return symbol,None
     with ThreadPoolExecutor(max_workers=4) as pool:
