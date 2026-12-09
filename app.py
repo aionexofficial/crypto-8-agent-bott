@@ -52,6 +52,41 @@ def overview_panel():
     except Exception as e: st.warning("Piyasa radarı: veri alınamadı ("+type(e).__name__+")")
 overview_panel()
 
+st.subheader("Global borsa radarı")
+try:
+    import ccxt
+    import math
+    from concurrent.futures import ThreadPoolExecutor
+    defaults=["binance","bybit","okx","bitget","gate","mexc","kucoin","kraken","coinbase","htx","bingx","hyperliquid"]
+    venues=st.multiselect("Borsalar (aynı anda en fazla 12)",ccxt.exchanges,default=[x for x in defaults if x in ccxt.exchanges],max_selections=12)
+    kind=st.radio("Piyasa türü",["Spot","USDT perpetual"],horizontal=True)
+    coin=st.selectbox("Karşılaştırılacak coin",["BTC","ETH","SOL","XRP","BNB"],key="global_coin")
+    @st.cache_data(ttl=90,show_spinner=False)
+    def global_quotes(ids,kind,coin):
+        def one(eid):
+            try:
+                ex=getattr(ccxt,eid)({"enableRateLimit":True,"timeout":8000,"options":{"defaultType":"swap" if kind!="Spot" else "spot"}})
+                markets=ex.load_markets()
+                candidates=[m for m in markets.values() if m.get("base")==coin and m.get("quote")=="USDT" and m.get("active") is not False and (m.get("spot") if kind=="Spot" else m.get("swap") and m.get("linear") and m.get("settle")=="USDT")]
+                if not candidates: return {"Borsa":eid,"Durum":"Uygun USDT piyasası yok"}
+                t=ex.fetch_ticker(candidates[0]["symbol"])
+                price=float(t["last"])
+                if not math.isfinite(price) or price<=0: raise ValueError("Invalid price")
+                ts=t.get("timestamp")
+                status="Zaman damgası yok" if not ts else ("Eski veri" if abs(time.time()*1000-ts)>180000 else "Güncel")
+                return {"Borsa":eid,"Piyasa":candidates[0]["symbol"],"Fiyat USDT":price,"24s %":t.get("percentage"),"Alış":t.get("bid"),"Satış":t.get("ask"),"Hacim USDT":t.get("quoteVolume"),"Durum":status,"Alınma UTC":datetime.now(timezone.utc).isoformat()}
+            except Exception as e: return {"Borsa":eid,"Durum":type(e).__name__}
+        with ThreadPoolExecutor(max_workers=4) as pool: return list(pool.map(one,ids))
+    @st.fragment(run_every=90)
+    def global_view():
+        if venues:
+            rows=global_quotes(tuple(venues),kind,coin)
+            st.dataframe(rows,hide_index=True)
+            st.caption("90 saniye yenileme hedefi • yalnızca halka açık veri • borsa hataları ayrı gösterilir • gerçek emir yok")
+    global_view()
+except ImportError:
+    st.warning("Çoklu borsa kütüphanesi henüz kurulmadı.")
+
 st.warning("Tarama yalnızca aktif oturumda çalışır. Yerel SQLite dosyası sunucu yeniden kurulursa silinebilir. Bu panelin kontrolleri tüm ziyaretçiler için ortaktır; özel kullanım için Streamlit erişimini sınırlandırın.")
 db.init()
 # Community Cloud viewer identity; legacy fallback for older Streamlit releases.
