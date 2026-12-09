@@ -18,6 +18,7 @@ style.configure("Treeview",background="#172538",fieldbackground="#172538",foregr
 style.configure("Treeview.Heading",background="#24364d",foreground="#54dfb1")
 style.configure("TButton",background="#24364d",foreground="#e5edf7",padding=10)
 style.map("TButton",background=[("active","#34516a")])
+update_pending=False
 status=tk.StringVar(value="Sanal işlem • gerçek emir yok")
 balance=tk.StringVar();worker=None;messages=queue.Queue()
 def control(active):
@@ -35,7 +36,7 @@ def update_check():
         try:
             local=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True,timeout=10).strip()
             remote=subprocess.check_output(["git","ls-remote","https://github.com/aionexofficial/crypto-8-agent-bott.git","refs/heads/main"],cwd=ROOT,text=True,timeout=15).split()[0]
-            messages.put("Sürüm "+local[:8]+(" • güncel" if local==remote else " • yeni sürüm mevcut; kontrollü yeniden başlatma gerekli"))
+            messages.put(("revision",local,remote))
         except Exception as e:messages.put("Güncelleme kontrolü: "+type(e).__name__)
     threading.Thread(target=run,daemon=True).start()
 def refresh():
@@ -54,7 +55,13 @@ def refresh():
             for row in db.execute("SELECT venue,market,side,entry,qty FROM multi_positions"):
                 table.insert("", "end",values=(row[0],row[1],"LONG" if row[2]==1 else "SHORT",row[3],row[4]))
     except sqlite3.Error:pass
-    while not messages.empty():status.set(messages.get())
+    while not messages.empty():
+        msg=messages.get()
+        if isinstance(msg,tuple):
+            _,local,remote=msg
+            if local!=remote: schedule_update()
+            else: status.set("Sürüm "+local[:8]+" • güncel")
+        else: status.set(msg)
     root.after(2000,refresh)
 ttk.Label(root,text="AIONEX PRO • Desktop",font=("Segoe UI",24)).pack(pady=15)
 ttk.Label(root,textvariable=balance).pack(pady=12)
@@ -91,6 +98,37 @@ def close():
     # Worker remains running to protect existing paper positions.
     root.destroy()
 root.protocol("WM_DELETE_WINDOW",close)
+def schedule_update():
+    global update_pending
+    if update_pending:return
+    update_pending=True
+    apply_update()
+def apply_update():
+    global update_pending
+    try:
+        with sqlite3.connect(DB,timeout=2) as db:
+            db.execute("BEGIN IMMEDIATE")
+            active=db.execute("SELECT active FROM multi_control WHERE id=1").fetchone()[0]
+            count=db.execute("SELECT COUNT(*) FROM multi_positions").fetchone()[0]
+            if count:
+                status.set("Yeni sürüm hazır • açık pozisyonların kapanması bekleniyor")
+                root.after(15000,apply_update);return
+            db.execute("UPDATE multi_control SET active=0 WHERE id=1")
+        if worker is not None and worker.poll() is None:
+            worker.terminate()
+            try:worker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                status.set("Güncelleme ertelendi: motor durmadı")
+                update_pending=False;return
+        env=os.environ.copy()
+        env["AIONEX_RESUME"]=str(int(bool(active and worker is not None)))
+        subprocess.Popen(["cmd.exe","/c",str(ROOT/"AIONEX-Desktop.bat")],cwd=ROOT,env=env)
+        root.destroy()
+    except Exception as e:
+        status.set("Güncelleme ertelendi: "+type(e).__name__)
+        update_pending=False
 def periodic_update():
     update_check();root.after(60000,periodic_update)
-refresh();periodic_update();root.mainloop()
+refresh();periodic_update()
+if os.environ.pop("AIONEX_RESUME","0")=="1":root.after(500,start)
+root.mainloop()
