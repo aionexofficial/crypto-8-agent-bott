@@ -215,3 +215,18 @@ def futures_view():
             st.dataframe([dict(zip([c[0] for c in cur.description],row)) for row in cur.fetchall()])
     st.caption("Durdurma sanal pozisyonları kapatmaz; tarama ve çıkış kontrolleri de durur. Önce ana Başlat, sonra Futures başlat.")
 futures_view()
+
+st.subheader("Strateji laboratuvarı — Backtest")
+st.caption("Kronolojik CSV: close, volume. Kapanış fiyatı simülasyonu; funding, likidasyon ve mum içi hareketler dahil değildir.")
+upload=st.file_uploader("Geçmiş piyasa verisi (CSV)",type=["csv"],disabled=not authorized)
+if authorized and upload is not None and st.button("Backtest çalıştır"):
+    try:
+        import pandas as pd
+        import math
+        from v4.backtest import run
+        frame=pd.read_csv(upload,nrows=50001)
+        if not 201<=len(frame)<=50000: raise ValueError("201–50000 satır gerekli")
+        rows=[(float(c),float(v)) for c,v in zip(frame["close"],frame["volume"])]
+        if not all(math.isfinite(c) and math.isfinite(v) and c>0 and v>=0 for c,v in rows): raise ValueError("Geçersiz fiyat veya hacim")
+        st.json(run(rows))
+    except Exception as e: st.error("Backtest başarısız: "+str(e)[:150])
