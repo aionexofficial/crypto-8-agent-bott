@@ -43,6 +43,8 @@ def init(db):
     """)
 def tick(db,symbol,allow_entry=True):
     candle_error=None
+    existing=db.execute("SELECT 1 FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
+    book=None
     try:
         candles=get("/fapi/v1/klines",symbol=symbol,interval="5m",limit=250)
     except Exception as e:
@@ -57,7 +59,7 @@ def tick(db,symbol,allow_entry=True):
     decision["regime"]=regime(closes)
     sig=decision["decision"]
     correlations={}
-    if sig in ("LONG","SHORT") and allow_entry:
+    if sig in ("LONG","SHORT") and allow_entry and not existing:
         for other,side in db.execute("SELECT symbol,side FROM futures_positions WHERE symbol!=?",(symbol,)).fetchall():
             try:
                 rows=get("/fapi/v1/klines",symbol=other,interval="5m",limit=250)
@@ -71,7 +73,7 @@ def tick(db,symbol,allow_entry=True):
             except Exception: decision["large_trades"]={"imbalance":None}
     decision["correlations"]=correlations
     higher_ok=False
-    if sig in ("LONG","SHORT"):
+    if sig in ("LONG","SHORT") and not existing:
         try:
             from .futures_signal import ema
             hourly=get("/fapi/v1/klines",symbol=symbol,interval="1h",limit=100)
@@ -81,6 +83,9 @@ def tick(db,symbol,allow_entry=True):
                 higher_ok=(h[-1]>fast>slow if sig=="LONG" else h[-1]<fast<slow)
         except Exception:
             higher_ok=False
+    if not existing and allow_entry and sig in ("LONG","SHORT") and higher_ok and os.environ.get("PAPER_EXCHANGE")=="bitget":
+        try: book=bitget_feed.request("merge-depth",symbol=symbol,limit="20")
+        except Exception: pass
     quote=get("/fapi/v1/ticker/bookTicker",symbol=symbol)
     now=int(time.time()*1000)
     bid,ask=float(quote["bidPrice"]),float(quote["askPrice"])
@@ -107,6 +112,7 @@ def tick(db,symbol,allow_entry=True):
             if meta and slot>meta[1]:
                 cost=funding(side,qty,mark,.0001)*(slot-meta[1])
                 db.execute("INSERT OR IGNORE INTO position_risk VALUES(?,.01,0)",(symbol,))
+                cost=min(margin,cost)
                 db.execute("UPDATE position_risk SET funding=funding+? WHERE symbol=?",(cost,symbol))
                 margin-=cost
                 db.execute("UPDATE futures_positions SET margin=? WHERE symbol=?",(margin,symbol))
@@ -116,7 +122,7 @@ def tick(db,symbol,allow_entry=True):
             if risk and reason in ("HOLD","STOP"):
                 gain_now=d*(mark-entry)/entry
                 reason="STOP" if gain_now<=-risk[0] else "HOLD"
-            if liquidation(side,entry,qty,margin,mark): reason="LIQUIDATION"
+            if meta and liquidation(side,entry,qty,margin,mark): reason="LIQUIDATION"
             db.execute("UPDATE futures_positions SET peak=? WHERE symbol=?",(peak,symbol))
             partial=db.execute("SELECT realized FROM partial_profit WHERE symbol=?",(symbol,)).fetchone()
             gain=d*(mark-entry)/entry
@@ -135,7 +141,7 @@ def tick(db,symbol,allow_entry=True):
             if reason not in ("HOLD","INVALID"):
                 fill=mark*(1-d*SLIP)
                 pnl=d*qty*(fill-entry)-qty*fill*FEE
-                pnl=max(-margin,pnl)
+                pnl=max(-margin,pnl) if meta else pnl
                 db.execute("UPDATE futures_account SET cash=cash+? WHERE id=1",(margin+pnl,))
                 db.execute("DELETE FROM margin_meta WHERE symbol=?",(symbol,))
                 db.execute("DELETE FROM futures_positions WHERE symbol=?",(symbol,))
@@ -224,7 +230,7 @@ def tick(db,symbol,allow_entry=True):
         if os.environ.get("PAPER_EXCHANGE")=="bitget":
             try:
                 from .execution import book_fill
-                book=bitget_feed.request("merge-depth",symbol=symbol,limit="20")
+                if book is None: return reject("order book unavailable")
                 estimated=book_fill(book["asks" if d==1 else "bids"],qty)
                 if estimated is None or abs(estimated/entry-1)>.002: return reject("insufficient order book liquidity")
                 entry=estimated*(1+d*SLIP)
