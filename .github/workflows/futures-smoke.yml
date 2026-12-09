@@ -1,0 +1,30 @@
+name: Futures paper smoke test
+on:
+  push:
+    paths:
+      - '.github/workflows/futures-smoke.yml'
+      - 'v4/futures*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify public market feed and paper engine
+        run: |
+          python - <<'PY'
+          import sqlite3
+          from v4.futures_runner import init, tick, get
+          db=sqlite3.connect(':memory:')
+          init(db)
+          candles=get('/fapi/v1/klines',symbol='BTCUSDT',interval='5m',limit=250)
+          assert len(candles)>=200
+          tick(db,'BTCUSDT')
+          print('Public data request and paper tick completed')
+          PY
