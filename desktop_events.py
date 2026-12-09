@@ -4,8 +4,9 @@ import threading,time,json,queue,math
 class Events(ttk.Frame):
     def __init__(self,parent):
         super().__init__(parent);self.events=queue.Queue(maxsize=500)
-        self.table=ttk.Treeview(self,columns=("Tür","Coin","Taraf","Fiyat","USDT"),show="headings")
-        for c in self.table["columns"]:self.table.heading(c,text=c)
+        self.table=ttk.Treeview(self,columns=("Tür","Coin","Taraf","Fiyat","USDT"),show="headings",height=8)
+        for c in self.table["columns"]:
+            self.table.heading(c,text=c);self.table.column(c,width=65,minwidth=30)
         self.table.pack(fill="both",expand=True)
         self.status=tk.StringVar(value="Bybit bağlantısı bekleniyor");ttk.Label(self,textvariable=self.status).pack()
         threading.Thread(target=self.feed,daemon=True).start();self.after(250,self.refresh)
