@@ -85,3 +85,19 @@ def terminal():
         if buys+sells>0: st.progress(buys/(buys+sells),text="Son alınan işlemlerde alış hacmi oranı")
         st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Kontrat":t["sz"]} for t in recent],hide_index=True)
     else: st.caption("Güncel işlem akışı yok")
+
+    st.markdown("**8 ajan • canlı analiz durumu**")
+    fresh_book=bool(books and abs(now-int(books[0]["ts"]))<60000)
+    fresh_candles=bool(candles and abs(now-int(candles[0][0]))<120000)
+    agents=[
+        ("01 Piyasa tarayıcı",f"{len(ticks)} güncel piyasa" if ticks else "Veri bekliyor"),
+        ("02 Momentum",f"{up} yükselen / {down} düşen" if ticks else "Veri bekliyor"),
+        ("03 Trend","Mum verisi hazır" if fresh_candles else "Veri bekliyor"),
+        ("04 Emir defteri","Derinlik verisi hazır" if fresh_book else "Veri bekliyor"),
+        ("05 İşlem akışı",f"{len(recent)} güncel işlem"),
+        ("06 Likidasyon","Bağlantı henüz kurulmadı"),
+        ("07 Risk kontrolü","İşlem motorundan telemetri bekleniyor"),
+        ("08 Portföy / emir motoru","İşlem motorundan telemetri bekleniyor"),
+    ]
+    st.dataframe(pd.DataFrame(agents,columns=["Modül","Son gözlem"]),hide_index=True)
+    st.caption("Analiz modülleri; bağımsız AI ajanları veya emir yürütme durumu değildir.")
