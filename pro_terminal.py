@@ -7,12 +7,29 @@ import json
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
+from v4.bitget_feed import request as bitget_request
+
 def get(path,params):
-    r=requests.get("https://www.okx.com/api/v5/market/"+path,params=params,timeout=5)
-    r.raise_for_status()
-    j=r.json()
-    if j.get("code")!="0": raise ValueError("Exchange response")
-    return j["data"]
+    if path=="tickers":
+        result=[]
+        for x in bitget_request("tickers"):
+            try:
+                symbol=x["symbol"]
+                if not symbol.endswith("USDT"): continue
+                last=float(x["lastPr"])
+                change=float(x["change24h"])
+                if last<=0 or change<=-1: continue
+                result.append({"instId":symbol[:-4]+"-USDT-SWAP","last":last,"open24h":last/(1+change),"volCcy24h":float(x["baseVolume"]),"ts":x["ts"]})
+            except (KeyError,ValueError,TypeError): continue
+        return result
+    if path=="candles":
+        return sorted(bitget_request("candles",symbol="BTCUSDT",granularity="1m",limit=100),key=lambda x:int(x[0]),reverse=True)
+    if path=="books":
+        b=bitget_request("merge-depth",symbol="BTCUSDT",limit=20)
+        return [b]
+    if path=="trades":
+        return [{"ts":x["ts"],"side":x["side"],"px":x["price"],"sz":x["size"]} for x in bitget_request("fills",symbol="BTCUSDT",limit=50)]
+    raise ValueError("Unsupported market endpoint")
 
 @st.cache_resource
 def liquidation_feed():
@@ -45,15 +62,18 @@ def snapshot():
     jobs=[("tickers",{"instType":"SWAP"}),("books",{"instId":"BTC-USDT-SWAP","sz":"20"}),("trades",{"instId":"BTC-USDT-SWAP","limit":"50"}),("candles",{"instId":"BTC-USDT-SWAP","bar":"1m","limit":"100"})]
     def run(job):
         try: return get(*job)
-        except Exception: return []
+        except Exception as e: return {"error":type(e).__name__+": "+str(e)[:160]}
     with ThreadPoolExecutor(max_workers=4) as pool: return list(pool.map(run,jobs))
 
 @st.fragment(run_every=10)
 def terminal():
-    ticks,books,trades,candles=snapshot()
+    data=snapshot()
+    for name,value in zip(("Fiyat","Emir defteri","İşlem akışı","Mum"),data):
+        if isinstance(value,dict) and "error" in value: st.warning(name+": "+value["error"])
+    ticks,books,trades,candles=[v if isinstance(v,list) else [] for v in data]
     now=time.time()*1000
     ticks=[t for t in ticks if t["instId"].endswith("-USDT-SWAP") and abs(now-int(t["ts"]))<60000 and float(t["open24h"])>0]
-    st.caption("OKX USDⓈ perpetual | 10 sn yenileme hedefi | "+time.strftime("%H:%M:%S UTC",time.gmtime()))
+    st.caption("Bitget USDⓈ perpetual | 10 sn yenileme hedefi | "+time.strftime("%H:%M:%S UTC",time.gmtime()))
     if not ticks: st.warning("Güncel fiyat akışı yok")
     cols=st.columns(3)
     for col,coin in zip(cols,["BTC","ETH","SOL"]):
@@ -73,7 +93,7 @@ def terminal():
         if books and abs(now-int(books[0]["ts"]))<60000:
             b=books[0]
             for side,label in [("asks","Satış"),("bids","Alış")]:
-                st.caption(label+" • kontrat")
+                st.caption(label+" • baz coin")
                 st.dataframe(pd.DataFrame([{"Fiyat":float(x[0]),"Miktar":float(x[1])} for x in b[side][:10]]),hide_index=True)
         else: st.caption("Güncel emir defteri yok")
     st.markdown("**Piyasa ısı haritası • 24 saat**")
@@ -112,7 +132,7 @@ def terminal():
         buys=sum(float(t["sz"]) for t in recent if t["side"]=="buy")
         sells=sum(float(t["sz"]) for t in recent if t["side"]=="sell")
         if buys+sells>0: st.progress(buys/(buys+sells),text="Son alınan işlemlerde alış hacmi oranı")
-        st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Kontrat":t["sz"]} for t in recent],hide_index=True)
+        st.dataframe([{"UTC":pd.to_datetime(int(t["ts"]),unit="ms",utc=True),"Yön":t["side"],"Fiyat":t["px"],"Baz coin":t["sz"]} for t in recent],hide_index=True)
     else: st.caption("Güncel işlem akışı yok")
 
     st.markdown("**Fırsat radarı • momentum ve likidite**")
@@ -149,7 +169,7 @@ def terminal():
                 fig=go.Figure(go.Scatter3d(x=x,y=y,z=z,mode="markers+text",text=names,textposition="top center",textfont=dict(size=9,color="#b9d8d1"),marker=dict(size=[4+min(12,abs(p)) for p in x],color=x,colorscale=[[0,"#ff365c"],[.5,"#526575"],[1,"#32ffab"]],cmid=0,opacity=.85),customdata=prices,hovertemplate="%{text}<br>24h: %{x:.2f}%<br>Fiyat: %{customdata}<extra></extra>"))
                 fig.update_layout(template="plotly_dark",paper_bgcolor="#080e18",height=480,margin=dict(l=0,r=0,t=0,b=0),uirevision="aionex-radar",scene=dict(bgcolor="#080e18",xaxis_title="24s değişim %",yaxis_title="log10 yaklaşık USDT hacmi",zaxis_title="log10 fiyat",camera=dict(eye=dict(x=1.5,y=1.5,z=.9))))
                 st.plotly_chart(fig,use_container_width=True,key="neural_3d")
-                st.caption("OKX • en yüksek yaklaşık hacimli 100 piyasa • 10 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
+                st.caption("Bitget • en yüksek yaklaşık hacimli 100 piyasa • 10 sn yenileme hedefi • noktalar gerçek piyasa ölçümleridir, korelasyon ağı değildir.")
         except Exception as e:
             st.caption("3D radar kullanılamıyor: "+type(e).__name__)
     else: st.caption("3D radar için güncel piyasa verisi bekleniyor.")
