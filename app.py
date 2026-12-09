@@ -251,7 +251,7 @@ if authorized and "stress_results" in st.session_state:
 # Integrated paper futures, sharing the existing administrator gate.
 import sqlite3
 os.environ["PAPER_EXCHANGE"]="bitget"
-from v4.futures_runner import init as futures_init, tick as futures_tick, SYMBOLS
+from v4.futures_runner import init as futures_init, tick as futures_tick, SYMBOLS, universe as futures_universe
 
 from v4.futures_runner import get as public_market_get, SYMBOLS as LIVE_SYMBOLS
 from v4.futures_signal import signal as live_signal
@@ -319,6 +319,10 @@ with sqlite3.connect(fpath,timeout=30) as fc:
     if st.button("Futures durdur / acil durdur",disabled=not authorized):
         fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
         fc.execute("UPDATE futures_account SET halted=1")
+@st.cache_data(ttl=900,show_spinner=False)
+def futures_catalog():
+    return futures_universe(None)
+
 @st.fragment(run_every=10)
 def futures_view():
     with sqlite3.connect(fpath,timeout=30) as fc:
@@ -333,7 +337,21 @@ def futures_view():
             claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND active=1 AND last<?",(time.time(),time.time()-30)).rowcount==1
             fc.commit()
         if claimed:
-            for symbol in SYMBOLS:
+            try:
+                catalog=futures_catalog()
+                if not catalog: raise ValueError("Empty active market catalog")
+            except Exception as e:
+                catalog=()
+                st.warning("Futures katalog: "+str(e)[:180])
+            fc.execute("CREATE TABLE IF NOT EXISTS scan_cursor(id INTEGER PRIMARY KEY, offset INTEGER)")
+            fc.execute("INSERT OR IGNORE INTO scan_cursor VALUES(1,0)")
+            offset=fc.execute("SELECT offset FROM scan_cursor WHERE id=1").fetchone()[0]
+            batch=[catalog[(offset+i)%len(catalog)] for i in range(min(20,len(catalog)))] if catalog else []
+            fc.execute("UPDATE scan_cursor SET offset=? WHERE id=1",((offset+len(batch))%len(catalog) if catalog else 0,))
+            fc.commit()
+            active_symbols=[x[0] for x in fc.execute("SELECT symbol FROM futures_positions")]
+            st.caption(f"Futures katalog: {len(catalog)} coin • bu tur: {len(batch)} • açık pozisyonlar öncelikli")
+            for symbol in dict.fromkeys([*active_symbols,*batch]):
                 try:
                     with db.transaction() as c:
                         current,_,_,_=db.read(c)
