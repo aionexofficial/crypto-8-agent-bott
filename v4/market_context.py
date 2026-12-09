@@ -17,12 +17,22 @@ def correlation(a,b):
     except statistics.StatisticsError: return None
 
 def large_trades(rows,threshold=50000):
-    buy=sell=0.
+    trades=[]
+    seen=set()
     for row in rows:
         try:
             value=float(row["price"])*float(row["size"])
-            if not math.isfinite(value) or value<threshold: continue
-            if row["side"]=="buy": buy+=value
-            elif row["side"]=="sell": sell+=value
+            side=row["side"]
+            if not math.isfinite(value) or value<=0 or side not in ("buy","sell"): continue
+            tid=row.get("tradeId")
+            if tid is not None:
+                if tid in seen: continue
+                seen.add(tid)
+            trades.append((value,side))
         except (KeyError,ValueError,TypeError): continue
-    return {"buy":buy,"sell":sell,"imbalance":(buy-sell)/(buy+sell) if buy+sell else None}
+    typical=statistics.median(v for v,_ in trades) if trades else 0
+    cutoff=max(threshold,typical*8)
+    buy=sum(v for v,s in trades if s=="buy" and v>=cutoff)
+    sell=sum(v for v,s in trades if s=="sell" and v>=cutoff)
+    total=sum(v for v,_ in trades)
+    return {"buy":buy,"sell":sell,"imbalance":(buy-sell)/(buy+sell) if buy+sell else None,"threshold_usdt":cutoff,"sample_count":len(trades),"large_count":sum(v>=cutoff for v,_ in trades),"large_share":(buy+sell)/total if total else None,"largest_usdt":max((v for v,_ in trades),default=0)}
