@@ -330,18 +330,16 @@ def futures_view():
     with sqlite3.connect(fpath,timeout=30) as fc:
         with db.transaction() as c:
             global_mode,_,_,_=db.read(c)
-        if global_mode!="RUNNING":
-            fc.execute("UPDATE panel_futures_control SET active=0 WHERE id=1")
-            fc.execute("UPDATE futures_account SET halted=1")
         fc.commit()
         claimed=False
-        if authorized and global_mode=="RUNNING":
-            claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND active=1 AND last<?",(time.time(),time.time()-30)).rowcount==1
+        if authorized:
+            claimed=fc.execute("UPDATE panel_futures_control SET last=? WHERE id=1 AND last<?",(time.time(),time.time()-30)).rowcount==1
             fc.commit()
         if claimed:
+            entry_enabled=global_mode=="RUNNING" and bool(fc.execute("SELECT active FROM panel_futures_control").fetchone()[0])
             try:
-                catalog=futures_catalog()
-                if not catalog: raise ValueError("Empty active market catalog")
+                catalog=futures_catalog() if entry_enabled else ()
+                if entry_enabled and not catalog: raise ValueError("Empty active market catalog")
             except Exception as e:
                 catalog=()
                 st.warning("Futures katalog: "+str(e)[:180])
@@ -357,11 +355,12 @@ def futures_view():
                 try:
                     with db.transaction() as c:
                         current,_,_,_=db.read(c)
-                    if current!="RUNNING": break
-                    if not fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]: break
+                    can_enter=current=="RUNNING" and bool(fc.execute("SELECT active FROM panel_futures_control").fetchone()[0])
+                    if not can_enter and symbol not in active_symbols: continue
                     before=fc.execute("SELECT side FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
                     last=fc.execute("SELECT COALESCE(MAX(rowid),0) FROM futures_trades").fetchone()[0]
-                    futures_tick(fc,symbol)
+                    futures_tick(fc,symbol,allow_entry=can_enter)
+                    with fc: fc.execute("INSERT OR REPLACE INTO worker_health VALUES(?,?,?)",(symbol,time.time(),"cycle completed"))
                     after=fc.execute("SELECT side FROM futures_positions WHERE symbol=?",(symbol,)).fetchone()
                     if tg_token and tg_chat:
                         if not before and after:
@@ -369,6 +368,7 @@ def futures_view():
                         for side,reason,pnl in fc.execute("SELECT side,reason,pnl FROM futures_trades WHERE rowid>? AND symbol=?",(last,symbol)):
                             notify(tg_token,tg_chat,f"FUTURES SANAL: {symbol} {side} kapandı | {reason} | {pnl:.4f} USDT")
                 except Exception as e:
+                    with fc: fc.execute("INSERT OR REPLACE INTO worker_health VALUES(?,?,?)",(symbol,time.time(),type(e).__name__+": "+str(e)[:180]))
                     st.warning(symbol+": "+type(e).__name__+" — "+str(e)[:180])
         cash,halted=fc.execute("SELECT cash,halted FROM futures_account").fetchone()
         active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
@@ -415,7 +415,7 @@ def futures_view():
             st.subheader(title)
             cur=fc.execute(sql)
             st.dataframe([dict(zip([c[0] for c in cur.description],row)) for row in cur.fetchall()])
-    st.caption("Durdurma sanal pozisyonları kapatmaz; tarama ve çıkış kontrolleri de durur. Önce ana Başlat, sonra Futures başlat.")
+    st.caption("Durdurma yeni işlemleri engeller; aktif oturumda mevcut sanal pozisyonların çıkış kontrolleri sürer.")
 futures_view()
 
 st.subheader("Strateji laboratuvarı — Backtest")
