@@ -346,7 +346,7 @@ def futures_view():
                         for side,reason,pnl in fc.execute("SELECT side,reason,pnl FROM futures_trades WHERE rowid>? AND symbol=?",(last,symbol)):
                             notify(tg_token,tg_chat,f"FUTURES SANAL: {symbol} {side} kapandı | {reason} | {pnl:.4f} USDT")
                 except Exception as e:
-                    st.warning(symbol+": "+type(e).__name__)
+                    st.warning(symbol+": "+type(e).__name__+" — "+str(e)[:180])
         cash,halted=fc.execute("SELECT cash,halted FROM futures_account").fetchone()
         active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
         pnl=fc.execute("SELECT COALESCE(SUM(pnl),0) FROM futures_trades").fetchone()[0]
