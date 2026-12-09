@@ -372,6 +372,24 @@ def futures_view():
         active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
         pnl=fc.execute("SELECT COALESCE(SUM(pnl),0) FROM futures_trades").fetchone()[0]
         st.write("Futures:", "Aktif" if active else "Durdu")
+        marks=fc.execute("SELECT COUNT(*),MAX(ts) FROM paper_marks WHERE ts>=?",(time.time()-180,)).fetchone()
+        st.caption("Bitget • son 180 saniyede güncel fiyat alınan coin: "+str(marks[0]))
+        if not marks[0]: st.warning("Canlı fiyat doğrulanmadı; yeni işlem için güncel veri gerekli.")
+        with st.expander("Ajan kararları ve işlem engelleri"):
+            decisions=[]
+            for symbol,ts,payload in fc.execute("SELECT symbol,ts,payload FROM agent_decisions ORDER BY ts DESC LIMIT 200"):
+                d=json.loads(payload)
+                decisions.append({"Coin":symbol,"Karar":d.get("decision"),"Puan":d.get("score"),"Neden":d.get("execution",d.get("reason","")),"Veri yaşı (sn)":round(time.time()-ts)})
+            st.dataframe(decisions)
+        unrealized=0
+        complete=True
+        for side,entry,qty,ts,bid,ask in fc.execute("SELECT p.side,p.entry,p.qty,m.ts,m.bid,m.ask FROM futures_positions p LEFT JOIN paper_marks m ON p.symbol=m.symbol"):
+            if ts is None or time.time()-ts>180:
+                complete=False
+                continue
+            mark=bid if side=="LONG" else ask
+            unrealized+=(1 if side=="LONG" else -1)*qty*(mark-entry)-qty*mark*.0011
+        st.metric("Açık pozisyon tahmini net K/Z",f"{unrealized:.2f} USDT" if complete else "Veri eksik")
         st.metric("Sanal nakit",f"{cash:.2f} USDT")
         st.metric("Gerçekleşen net K/Z",f"{pnl:.2f} USDT")
         count,wins,losses=fc.execute("SELECT COUNT(*),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN pnl<0 THEN 1 ELSE 0 END),0) FROM futures_trades").fetchone()
