@@ -1,0 +1,10 @@
+services:
+  paper:
+    build:
+      context: .
+      dockerfile: Dockerfile.paper
+    restart: unless-stopped
+    volumes:
+      - paper-data:/data
+volumes:
+  paper-data:
