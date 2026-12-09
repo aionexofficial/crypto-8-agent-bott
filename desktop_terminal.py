@@ -11,6 +11,13 @@ from v4.shared_risk import marked_equity
 with sqlite3.connect(DB) as db:init(db)
 root=tk.Tk();root.title("AIONEX Desktop • PAPER");root.geometry("1050x650")
 root.configure(bg="#101827")
+style=ttk.Style(root)
+style.theme_use("clam")
+style.configure(".",background="#101827",foreground="#e5edf7",font=("Segoe UI",10))
+style.configure("Treeview",background="#172538",fieldbackground="#172538",foreground="#e5edf7",rowheight=30)
+style.configure("Treeview.Heading",background="#24364d",foreground="#54dfb1")
+style.configure("TButton",background="#24364d",foreground="#e5edf7",padding=10)
+style.map("TButton",background=[("active","#34516a")])
 status=tk.StringVar(value="Sanal işlem • gerçek emir yok")
 balance=tk.StringVar();worker=None;messages=queue.Queue()
 def control(active):
@@ -39,6 +46,11 @@ def refresh():
             active=db.execute("SELECT active FROM multi_control").fetchone()[0]
             balance.set(f"Sermaye {equity:.2f} USDT | Anlık {marked if marked is not None else 'veri eski'} | Risk {'KİLİTLİ' if halted else 'normal'} | {'Aktif' if active else 'Durdu'}")
             for item in table.get_children():table.delete(item)
+            for item in history.get_children():history.delete(item)
+            for row in db.execute("SELECT venue,market,reason,pnl FROM multi_trades ORDER BY ts DESC LIMIT 50"):
+                history.insert("", "end",values=row)
+            points=[x[0] for x in db.execute("SELECT pnl FROM multi_trades ORDER BY ts DESC LIMIT 200")][::-1]
+            draw_curve(points)
             for row in db.execute("SELECT venue,market,side,entry,qty FROM multi_positions"):
                 table.insert("", "end",values=(row[0],row[1],"LONG" if row[2]==1 else "SHORT",row[3],row[4]))
     except sqlite3.Error:pass
@@ -50,7 +62,24 @@ bar=ttk.Frame(root);bar.pack(pady=10)
 ttk.Button(bar,text="START",command=start).pack(side="left",padx=8)
 ttk.Button(bar,text="STOP — yeni işlem",command=lambda:control(0)).pack(side="left",padx=8)
 ttk.Button(bar,text="GitHub sürüm kontrolü",command=update_check).pack(side="left",padx=8)
-table=ttk.Treeview(root,columns=("venue","market","side","entry","qty"),show="headings")
+tabs=ttk.Notebook(root);tabs.pack(fill="both",expand=True,padx=15,pady=10)
+positions=ttk.Frame(tabs);trades=ttk.Frame(tabs);performance=ttk.Frame(tabs)
+tabs.add(positions,text="Açık pozisyonlar");tabs.add(trades,text="İşlem geçmişi");tabs.add(performance,text="Performans")
+history=ttk.Treeview(trades,columns=("Borsa","Coin","Çıkış","Net K/Z"),show="headings")
+for col in history["columns"]:history.heading(col,text=col)
+history.pack(fill="both",expand=True)
+chart=tk.Canvas(performance,bg="#101827",highlightthickness=0);chart.pack(fill="both",expand=True)
+def draw_curve(points):
+    chart.delete("all")
+    if not points:chart.create_text(20,25,anchor="w",fill="#a9bbce",text="Henüz kapanan sanal işlem yok");return
+    values=[0.]
+    for p in points:values.append(values[-1]+p)
+    w=max(100,chart.winfo_width());h=max(100,chart.winfo_height());lo=min(values);hi=max(values);span=max(.01,hi-lo)
+    coords=[]
+    for i,v in enumerate(values):coords.extend((20+i*(w-40)/(len(values)-1),h-20-(v-lo)*(h-40)/span))
+    chart.create_line(*coords,fill="#54dfb1",width=2)
+    chart.create_text(20,10,anchor="nw",fill="#e5edf7",text=f"Son işlemler net K/Z: {values[-1]:.2f} USDT")
+table=ttk.Treeview(positions,columns=("venue","market","side","entry","qty"),show="headings")
 for col in table["columns"]:table.heading(col,text=col)
 table.pack(fill="both",expand=True,padx=15,pady=15)
 ttk.Label(root,textvariable=status).pack(pady=10)
@@ -59,4 +88,6 @@ def close():
     # Worker remains running to protect existing paper positions.
     root.destroy()
 root.protocol("WM_DELETE_WINDOW",close)
-refresh();update_check();root.mainloop()
+def periodic_update():
+    update_check();root.after(60000,periodic_update)
+refresh();periodic_update();root.mainloop()
