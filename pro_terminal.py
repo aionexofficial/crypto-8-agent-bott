@@ -68,7 +68,7 @@ def snapshot():
 @st.fragment(run_every=3)
 def terminal():
     st.markdown("### AIONEX / LIVE COMMAND")
-    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar","Borsalar"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
+    page=st.radio("Terminal bölümü",["Radar","Piyasa","Grafikler","Emir akışı","Likidasyon","Ajanlar","Borsalar","3D Likidite"],horizontal=True,key="terminal_navigation",label_visibility="collapsed")
     quality=st.selectbox("3D grafik kalitesi",["Ultra HD","Dengeli","Mobil hafif"],key="aionex_3d_quality")
     height={"Ultra HD":680,"Dengeli":480,"Mobil hafif":360}[quality]
     ratio={"Ultra HD":2,"Dengeli":1.5,"Mobil hafif":1}[quality]
@@ -218,6 +218,30 @@ def terminal():
             st.plotly_chart(fig,use_container_width=True,key="live_sphere",config=config)
             st.caption(f"{n} güncel piyasa • renk: 24s değişim • küre konumu görsel yerleşimdir, korelasyon değildir.")
 
+    if page=="3D Likidite":
+        import plotly.graph_objects as go
+        import math
+        st.markdown("**Canlı 3D emir derinliği ağı • Bitget**")
+        symbols=tuple(t["instId"].replace("-USDT-SWAP","USDT") for t in sorted(ticks,key=lambda t:float(t["volCcy24h"])*float(t["last"]),reverse=True)[:12])
+        rows=liquidity_snapshot(symbols)
+        fig=go.Figure()
+        for side,color in (("bids","#24e5a0"),("asks","#ff486b")):
+            x=[];y=[];z=[];labels=[]
+            for i,(symbol,book) in enumerate(rows):
+                if not book or abs(time.time()*1000-int(book["ts"]))>15000: continue
+                try:
+                    mid=(float(book["bids"][0][0])+float(book["asks"][0][0]))/2
+                    for p,q,*_ in book[side]:
+                        p,q=float(p),float(q)
+                        if not all(map(math.isfinite,(p,q))) or p<=0 or q<=0: continue
+                        x.append(i);y.append(10000*(p/mid-1));z.append(math.log10(1+p*q));labels.append(f"{symbol} | {p:g} | {p*q:,.0f} USDT")
+                except (KeyError,ValueError,IndexError,ZeroDivisionError): continue
+            fig.add_trace(go.Scatter3d(x=x,y=y,z=z,mode="markers",name="Alış" if side=="bids" else "Satış",text=labels,hovertemplate="%{text}<extra></extra>",marker=dict(color=color,size=[3+min(9,v) for v in z],opacity=.85)))
+        fig.update_layout(template="plotly_dark",height=height,uirevision="live-depth",margin=dict(l=0,r=0,t=0,b=0),scene=dict(xaxis=dict(title="Coin",tickvals=list(range(len(rows))),ticktext=[s for s,_ in rows]),yaxis_title="Orta fiyata uzaklık (bps)",zaxis_title="log10(1 + USDT emir tutarı)"))
+        if any(len(t.x) for t in fig.data): st.plotly_chart(fig,use_container_width=True,config=config,key="live_depth_3d")
+        else: st.warning("Güncel emir derinliği alınamadı.")
+        st.caption("En yüksek hacimli 12 piyasa • ilk 20 emir seviyesi • 3 saniye yenileme hedefi • 15 saniyeden eski veri gösterilmez. Bekleyen emirler gerçekleşmiş işlem veya likidasyon değildir.")
+
     if page=="Likidasyon":
         st.markdown("**Likidasyon akışı • Bybit**")
         liq_status="Bağlantı bekleniyor"
@@ -269,3 +293,11 @@ def terminal():
 def multi_snapshot():
     from v4.multi_market import scan
     return scan()
+
+@st.cache_data(ttl=3,show_spinner=False)
+def liquidity_snapshot(symbols):
+    def fetch(symbol):
+        try: return symbol,bitget_request("merge-depth",symbol=symbol,limit="20")
+        except Exception: return symbol,None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(fetch,symbols))
