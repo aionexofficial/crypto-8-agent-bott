@@ -149,6 +149,9 @@ if authorized:
         else: st.error("Telegram bildirimi başarısız")
 with db.transaction() as c:
     mode,_,_,_=db.read(c)
+    c.execute("CREATE TABLE IF NOT EXISTS auto_boot(id INTEGER PRIMARY KEY)")
+    first_boot=authorized and c.execute("INSERT OR IGNORE INTO auto_boot VALUES(1)").rowcount==1
+if first_boot and mode=="STOPPED": db.control("START")
 for label,action in [("Başlat","START"),("Durdur","STOP"),("ACİL DURDUR","EMERGENCY"),("Acil kilidi sıfırla (başlatmaz)","RESET")]:
     if st.button(label,key=action,disabled=not authorized):
         try:
@@ -302,13 +305,13 @@ def technical_chart():
     except Exception as e: st.warning("Grafik verisi alınamadı: "+type(e).__name__)
 technical_chart()
 
-st.header("Binance Futures — LONG / SHORT")
+st.header("Bitget Futures — LONG / SHORT")
 st.caption("Sanal 1x • ayrı 1000 USDT test hesabı • gerçek emir yok • aktif oturum gerekli")
 fpath=os.environ.get("AIONEX_BITGET_DB","/tmp/aionex-futures-bitget.sqlite")
 with sqlite3.connect(fpath,timeout=30) as fc:
     futures_init(fc)
     fc.execute("CREATE TABLE IF NOT EXISTS panel_futures_control(id INTEGER PRIMARY KEY, active INTEGER, last REAL)")
-    fc.execute("INSERT OR IGNORE INTO panel_futures_control VALUES(1,0,0)")
+    fc.execute("INSERT OR IGNORE INTO panel_futures_control VALUES(1,1,0)")
     active=fc.execute("SELECT active FROM panel_futures_control").fetchone()[0]
     if st.button("Futures başlat",disabled=not authorized):
         fc.execute("UPDATE panel_futures_control SET active=1 WHERE id=1")
