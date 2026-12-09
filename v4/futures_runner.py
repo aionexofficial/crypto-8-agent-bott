@@ -4,6 +4,7 @@ from . import okx_feed, bitget_feed
 from urllib.request import urlopen
 from urllib.parse import urlencode
 from .futures_signal import signal, exit_decision, consensus
+from .strategy_select import select
 
 SYMBOLS=("BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT")
 FEE=.0006
@@ -53,7 +54,7 @@ def tick(db,symbol,allow_entry=True,quote_only=False):
     now=int(time.time()*1000)
     closed=[c for c in candles if int(c[6])<now]
     fresh=len(closed)>=200 and now-int(closed[-1][6])<=360000
-    decision=consensus([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":candle_error or "stale candles"}
+    decision=select([float(c[4]) for c in closed],[float(c[5]) for c in closed]) if fresh else {"decision":"WAIT","reason":candle_error or "stale candles"}
     from .market_context import regime,correlation,large_trades
     closes=[float(c[4]) for c in closed] if fresh else []
     decision["regime"]=regime(closes)
