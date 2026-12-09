@@ -1,6 +1,6 @@
 """Paper only. Public Binance USD-M data; no credentials or order endpoints."""
 import json, sqlite3, time, math, argparse, os
-from . import okx_feed
+from . import okx_feed, bitget_feed
 from urllib.request import urlopen
 from urllib.parse import urlencode
 from .futures_signal import signal, exit_decision, consensus
@@ -9,11 +9,13 @@ SYMBOLS=("BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT")
 FEE=.0006
 SLIP=.0005
 def get(path, **params):
+    if os.environ.get("PAPER_EXCHANGE")=="bitget": return bitget_feed.get(path,**params)
     if os.environ.get("PAPER_EXCHANGE","binance")=="okx": return okx_feed.get(path,**params)
     with urlopen("https://fapi.binance.com"+path+"?"+urlencode(params),timeout=10) as r:
         return json.load(r)
 
 def universe(limit=30):
+    if os.environ.get("PAPER_EXCHANGE")=="bitget": return bitget_feed.universe(limit)
     if os.environ.get("PAPER_EXCHANGE","binance")=="okx": return okx_feed.universe(limit)
     info=get("/fapi/v1/exchangeInfo")
     allowed={x["symbol"] for x in info["symbols"] if x.get("status")=="TRADING" and x.get("contractType")=="PERPETUAL" and x.get("quoteAsset")=="USDT"}
@@ -96,7 +98,7 @@ def main():
     db=sqlite3.connect(args.db,timeout=30)
     init(db)
     venue=os.environ.get("PAPER_EXCHANGE","binance")
-    if venue not in ("binance","okx"): raise ValueError("Unknown paper venue")
+    if venue not in ("binance","okx","bitget"): raise ValueError("Unknown paper venue")
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS paper_venue(id INTEGER PRIMARY KEY, name TEXT)")
         previous=db.execute("SELECT name FROM paper_venue WHERE id=1").fetchone()
