@@ -8,7 +8,7 @@ import websockets
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"AIONEX"
 DATA.mkdir(exist_ok=True,parents=True)
-DB=DATA/"multi-paper.sqlite"
+DB=DATA/"multi-paper-5000.sqlite"
 from v4.multi_paper import init
 with sqlite3.connect(DB) as db:init(db)
 state={"markets":[],"updated":0,"error":"Connecting"}
@@ -64,11 +64,18 @@ async def stream(ws):
         except websockets.exceptions.ConnectionClosed:
             return
 async def socket_server():
-    async with websockets.serve(stream,"127.0.0.1",8766,origins=["http://127.0.0.1:8765"]):
+    async with websockets.serve(stream,"127.0.0.1",8766,origins=["http://127.0.0.1:8765","http://localhost:8765"]):
         await asyncio.Future()
 if __name__=="__main__":
     threading.Thread(target=lambda:asyncio.run(socket_server()),daemon=True).start()
     server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
     threading.Thread(target=feed,daemon=True).start()
     webbrowser.open("http://127.0.0.1:8765")
-    server.serve_forever()
+    with (DATA/"web-worker.log").open("a",encoding="utf-8") as log:
+        worker=subprocess.Popen([sys.executable,"-m","v4.multi_paper","--db",str(DB)],cwd=ROOT,stdout=log,stderr=log)
+        try:
+            server.serve_forever()
+        finally:
+            worker.terminate()
+            worker.wait(timeout=10)
+            server.server_close()
