@@ -10,7 +10,8 @@ def throttle():
         _next_request=max(now,_next_request)+.2
     if delay: time.sleep(delay)
 
-from urllib.request import urlopen, Request
+from urllib.request import Request
+from v4.safe_http import urlopen
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
