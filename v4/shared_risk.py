@@ -3,11 +3,13 @@ import math,time
 def init(db):
     db.executescript("""
     CREATE TABLE IF NOT EXISTS shared_account(id INTEGER PRIMARY KEY CHECK(id=1),equity REAL NOT NULL,peak REAL NOT NULL,halted INTEGER NOT NULL);
-    INSERT OR IGNORE INTO shared_account VALUES(1,1000,1000,0);
+    INSERT OR IGNORE INTO shared_account VALUES(1,5000,5000,0);
     CREATE TABLE IF NOT EXISTS shared_positions(venue TEXT,symbol TEXT,notional REAL,margin REAL,opened REAL,PRIMARY KEY(venue,symbol));
     CREATE TABLE IF NOT EXISTS shared_marks(venue TEXT,symbol TEXT,pnl REAL NOT NULL,ts REAL NOT NULL,PRIMARY KEY(venue,symbol));
     CREATE TABLE IF NOT EXISTS shared_results(ts REAL,pnl REAL);
     """)
+    with db:
+        db.execute("UPDATE shared_account SET equity=5000,peak=5000 WHERE id=1 AND equity=1000 AND peak=1000 AND halted=0 AND NOT EXISTS(SELECT 1 FROM shared_positions) AND NOT EXISTS(SELECT 1 FROM shared_results)")
 def marked_equity(db,equity):
     rows=db.execute("SELECT m.pnl,m.ts FROM shared_positions p LEFT JOIN shared_marks m ON p.venue=m.venue AND p.symbol=m.symbol").fetchall()
     if any(ts is None or abs(time.time()-ts)>15 for pnl,ts in rows): return None
@@ -23,7 +25,7 @@ def mark(db,venue,symbol,pnl,ts):
         marked=marked_equity(db,equity)
         if marked is not None:
             peak=max(peak,marked)
-            db.execute("UPDATE shared_account SET peak=?,halted=CASE WHEN ?<=950 OR ?<=?*.95 THEN 1 ELSE halted END WHERE id=1",(peak,marked,marked,peak))
+            db.execute("UPDATE shared_account SET peak=?,halted=CASE WHEN ?<=4750 OR ?<=?*.95 THEN 1 ELSE halted END WHERE id=1",(peak,marked,marked,peak))
         return True
 
 def reserve(db,venue,symbol,notional,margin):
@@ -36,7 +38,7 @@ def reserve(db,venue,symbol,notional,margin):
         marked=marked_equity(db,equity)
         if marked is None: return False
         equity=min(equity,marked)
-        if halted or equity<=950 or equity<=peak*.95 or loss>=equity*.03: return False
+        if halted or equity<=4750 or equity<=peak*.95 or loss>=equity*.03: return False
         if notional>min(100,equity*.1) or gross+notional>equity*.3 or locked+margin>equity: return False
         if db.execute("SELECT 1 FROM shared_positions WHERE symbol=?",(symbol,)).fetchone(): return False
         db.execute("INSERT INTO shared_positions VALUES(?,?,?,?,?)",(venue,symbol,notional,margin,time.time()))
@@ -50,5 +52,5 @@ def settle(db,venue,symbol,pnl):
         db.execute("DELETE FROM shared_marks WHERE venue=? AND symbol=?",(venue,symbol))
         db.execute("INSERT INTO shared_results VALUES(?,?)",(time.time(),pnl))
         db.execute("UPDATE shared_account SET equity=equity+? WHERE id=1",(pnl,))
-        db.execute("UPDATE shared_account SET peak=MAX(peak,equity),halted=CASE WHEN equity<=950 OR equity<=peak*.95 THEN 1 ELSE halted END WHERE id=1")
+        db.execute("UPDATE shared_account SET peak=MAX(peak,equity),halted=CASE WHEN equity<=4750 OR equity<=peak*.95 THEN 1 ELSE halted END WHERE id=1")
         return True
