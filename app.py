@@ -54,7 +54,7 @@ def headline_panel():
     else: st.caption("Piyasa verisi geçici olarak kullanılamıyor.")
     if errors:
         with st.expander("Bağlantı ayrıntıları"): st.write(errors)
-from pro_terminal import terminal
+from cloud_terminal import terminal
 terminal()
 
 st.subheader("Global borsa radarı")
