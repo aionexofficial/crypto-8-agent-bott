@@ -1,5 +1,6 @@
 """Public-data-only multi-venue paper worker. Separate database; no order APIs."""
-import argparse,sqlite3,time,math,json
+import argparse,sqlite3,time,math,json,os
+from telegram_alerts import notify
 from .shared_risk import init as risk_init,marked_equity
 from .ai_agents import assess as select
 from .multi_market import VENUES
@@ -121,6 +122,16 @@ def main():
                         t=ex.fetch_ticker(market)
                         result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book)
                         print(venue,market,result,flush=True)
+                        if result in ("LONG","SHORT","STOP","TARGET","TRAIL"):
+                            token=os.environ.get("TELEGRAM_BOT_TOKEN","")
+                            chat=os.environ.get("TELEGRAM_CHAT_ID","")
+                            if token and chat:
+                                balance=db.execute("SELECT equity FROM shared_account WHERE id=1").fetchone()[0]
+                                msg=f"AIONEX PC | SANAL | {venue} {market} | {result} | Bakiye: {balance:.2f} USDT"
+                                if result in ("STOP","TARGET","TRAIL"):
+                                    last=db.execute("SELECT pnl FROM multi_trades WHERE venue=? AND market=? ORDER BY ts DESC LIMIT 1",(venue,market)).fetchone()
+                                    if last: msg+=f" | Net K/Z: {last[0]:+.4f} USDT"
+                                if not notify(token,chat,msg): print("Telegram delivery failed",flush=True)
                     except Exception as e: print(venue,market,type(e).__name__,flush=True)
             except Exception as e: print(venue,type(e).__name__,flush=True)
 
