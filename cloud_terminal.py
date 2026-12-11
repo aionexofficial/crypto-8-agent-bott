@@ -5,7 +5,9 @@ import streamlit as st
 import streamlit.components.v1 as components
 from v4.multi_paper import init
 from v4 import macro_research
-DB=Path("/tmp/aionex-cloud-research.sqlite")
+DATA=Path.home()/".aionex-cloud"
+DATA.mkdir(mode=0o700,exist_ok=True)
+DB=DATA/"research.sqlite"
 def get(path):
     with urlopen("https://api.bitget.com/api/v2/mix/market/"+path,timeout=6) as f:
         return json.load(f)["data"]
