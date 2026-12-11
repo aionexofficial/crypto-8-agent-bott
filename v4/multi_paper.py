@@ -47,7 +47,7 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
             marked=marked_equity(db,equity)
             if marked is not None:
                 peak=max(peak,marked)
-                db.execute("UPDATE shared_account SET peak=?,halted=CASE WHEN ?<=950 OR ?<=?*.95 THEN 1 ELSE halted END WHERE id=1",(peak,marked,marked,peak))
+                db.execute("UPDATE shared_account SET peak=?,halted=CASE WHEN ?<=4750 OR ?<=?*.95 THEN 1 ELSE halted END WHERE id=1",(peak,marked,marked,peak))
             return reason or "HOLD"
         if decision not in ("LONG","SHORT") or not candle: return "WAIT"
         if halted or not db.execute("SELECT active FROM multi_control WHERE id=1").fetchone()[0]: return "paused"
@@ -55,7 +55,7 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
         if marked is None: return "missing marks"
         budget=min(marked,equity)
         loss=db.execute("SELECT COALESCE(SUM(-pnl),0) FROM shared_results WHERE ts>=? AND pnl<0",(time.time()-86400,)).fetchone()[0]
-        if budget<=950 or budget<=peak*.95 or loss>=budget*.03 or (ask-bid)/bid>.002: return "risk"
+        if budget<=4750 or budget<=peak*.95 or loss>=budget*.03 or (ask-bid)/bid>.002: return "risk"
         if db.execute("SELECT 1 FROM shared_positions WHERE symbol=?",(coin,)).fetchone(): return "duplicate coin"
         if db.execute("SELECT 1 FROM multi_seen WHERE venue=? AND market=? AND candle=?",(venue,market,candle)).fetchone(): return "duplicate candle"
         gross=db.execute("SELECT COALESCE(SUM(notional),0) FROM shared_positions").fetchone()[0]
