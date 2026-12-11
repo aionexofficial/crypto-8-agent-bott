@@ -17,10 +17,12 @@ def init(db):
     CREATE TABLE IF NOT EXISTS multi_positions(venue TEXT,market TEXT,coin TEXT,side INTEGER,entry REAL,qty REAL,peak REAL,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS multi_trades(ts REAL,venue TEXT,market TEXT,reason TEXT,pnl REAL);
     CREATE TABLE IF NOT EXISTS multi_decisions(venue TEXT,market TEXT,ts REAL,payload TEXT,PRIMARY KEY(venue,market));
+    CREATE TABLE IF NOT EXISTS strategy_open(venue TEXT,market TEXT,strategy TEXT,PRIMARY KEY(venue,market));
+    CREATE TABLE IF NOT EXISTS strategy_results(ts REAL,strategy TEXT,pnl REAL);
     CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
     """)
 
-def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
+def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None,strategy="unknown"):
     if not all(math.isfinite(x) for x in (bid,ask,ts)) or not 0<bid<=ask or abs(time.time()-ts)>15: return "stale"
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -43,6 +45,9 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
                 db.execute("DELETE FROM shared_marks WHERE venue=? AND symbol=?",(venue,coin))
                 db.execute("INSERT INTO shared_results VALUES(?,?)",(time.time(),pnl))
                 db.execute("INSERT INTO multi_trades VALUES(?,?,?,?,?)",(time.time(),venue,market,reason,pnl))
+                strat=db.execute("SELECT strategy FROM strategy_open WHERE venue=? AND market=?",(venue,market)).fetchone()
+                db.execute("INSERT INTO strategy_results VALUES(?,?,?)",(time.time(),strat[0] if strat else "unknown",pnl))
+                db.execute("DELETE FROM strategy_open WHERE venue=? AND market=?",(venue,market))
                 equity+=pnl
                 db.execute("UPDATE shared_account SET equity=? WHERE id=1",(equity,))
             marked=marked_equity(db,equity)
@@ -76,6 +81,7 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None):
         db.execute("INSERT INTO shared_marks VALUES(?,?,?,?)",(venue,coin,-size*FEE*2,ts))
         db.execute("INSERT INTO multi_positions VALUES(?,?,?,?,?,?,0)",(venue,market,coin,side,entry,qty))
         db.execute("INSERT OR REPLACE INTO multi_seen VALUES(?,?,?)",(venue,market,candle))
+        db.execute("INSERT OR REPLACE INTO strategy_open VALUES(?,?,?)",(venue,market,strategy))
         return decision
 
 def main():
@@ -102,13 +108,13 @@ def main():
                 i=offset.get(venue,0);batch=[markets[(i+j)%len(markets)] for j in range(min(3,len(markets)))];offset[venue]=(i+3)%len(markets)
                 for market in dict.fromkeys(active+batch):
                     try:
-                        decision="WAIT";candle=0
+                        decision="WAIT";candle=0;strategy="unknown"
                         if market not in active:
                             rows=ex.fetch_ohlcv(market,"5m",limit=250)
                             now=time.time()*1000
                             rows=[x for x in rows if x[0]+300000<=now]
                             if len(rows)>=200 and now-rows[-1][0]<=660000:
-                                analysis=select([x[4] for x in rows],[x[5] for x in rows]);decision=analysis["decision"];candle=rows[-1][0]
+                                analysis=select([x[4] for x in rows],[x[5] for x in rows]);decision=analysis["decision"];candle=rows[-1][0];strategy=analysis.get("strategy","unknown")
                                 analysis["macro_research"]=macro_research.context(db)
                                 try:
                                     analysis["laplace_research"]=laplace_research.evaluate([x[4] for x in rows],window=100)
@@ -120,7 +126,7 @@ def main():
                             # Local receipt time is not a substitute for exchange timestamp.
                             if book.get("timestamp") is None: decision="WAIT"
                         t=ex.fetch_ticker(market)
-                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book)
+                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book,strategy)
                         print(venue,market,result,flush=True)
                         if result in ("LONG","SHORT","STOP","TARGET","TRAIL"):
                             token=os.environ.get("TELEGRAM_BOT_TOKEN","")
