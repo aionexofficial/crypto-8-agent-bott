@@ -1,7 +1,7 @@
 import json, os, sqlite3, threading, time, subprocess, sys
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.request import urlopen
+from v4.safe_http import urlopen
 import webbrowser
 import asyncio
 import websockets
