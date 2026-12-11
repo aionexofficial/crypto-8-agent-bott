@@ -23,7 +23,11 @@ def feed():
             with urlopen("https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES",timeout=10) as f:
                 data=json.load(f)
             rows=[{"symbol":x["symbol"],"price":float(x["lastPr"]),"change":float(x.get("change24h",0))*100,"volume":float(x.get("quoteVolume",0))} for x in data["data"]]
-            with lock:state.update(markets=sorted(rows,key=lambda x:-x["volume"]),updated=time.time(),error="")
+            with lock:
+                live=time.time()-state.get("exchange_ws_ts",0)<10
+                prior={x["symbol"]:x for x in state["markets"]} if live else {}
+                state.update(markets=sorted([prior.get(x["symbol"],x) for x in rows],key=lambda x:-x["volume"]),updated=time.time(),error="")
+                if not live:state["price_source"]="REST"
         except Exception as e:
             with lock:state["error"]=str(e)
         try:
@@ -37,6 +41,44 @@ def feed():
         except Exception:
             with lock:state.pop("book",None)
         time.sleep(3)
+async def exchange_prices():
+    while True:
+        try:
+            async with websockets.connect("wss://ws.bitget.com/v2/ws/public",open_timeout=10,ping_interval=None,max_size=4194304) as ws:
+                subscribed=set()
+                heartbeat=time.monotonic()
+                while True:
+                    with lock: symbols={x["symbol"] for x in state["markets"]}
+                    missing=sorted(symbols-subscribed)
+                    for i in range(0,len(missing),40):
+                        batch=missing[i:i+40]
+                        await ws.send(json.dumps({"op":"subscribe","args":[{"instType":"USDT-FUTURES","channel":"ticker","instId":x} for x in batch]}))
+                        subscribed.update(batch)
+                        await asyncio.sleep(.2)
+                    if time.monotonic()-heartbeat>=20:
+                        await ws.send("ping");heartbeat=time.monotonic()
+                    try: raw=await asyncio.wait_for(ws.recv(),timeout=3)
+                    except asyncio.TimeoutError:
+                        with lock: age=time.time()-state.get("exchange_ws_ts",0)
+                        if subscribed and age>30:break
+                        continue
+                    if raw=="pong":continue
+                    packet=json.loads(raw)
+                    if packet.get("event")=="error":raise RuntimeError("Ticker subscription rejected")
+                    if packet.get("arg",{}).get("channel")!="ticker":continue
+                    updates={}
+                    for x in packet.get("data",[]):
+                        symbol=x.get("instId") or packet["arg"].get("instId")
+                        price=float(x.get("lastPr",0))
+                        if symbol and price>0:updates[symbol]=price
+                    if updates:
+                        with lock:
+                            state["markets"]=[{**x,"price":updates[x["symbol"]]} if x["symbol"] in updates else x for x in state["markets"]]
+                            state.update(exchange_ws_ts=time.time(),updated=time.time(),price_source="WebSocket",error="")
+        except Exception as e:
+            print("Bitget WebSocket:",type(e).__name__,flush=True)
+        with lock:state["price_source"]="REST"
+        await asyncio.sleep(3)
 def snapshot():
     with lock:out=dict(state)
     with sqlite3.connect(DB,timeout=2) as db:
@@ -73,6 +115,7 @@ if __name__=="__main__":
     threading.Thread(target=lambda:asyncio.run(socket_server()),daemon=True).start()
     server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
     threading.Thread(target=feed,daemon=True).start()
+    threading.Thread(target=lambda:asyncio.run(exchange_prices()),daemon=True).start()
     webbrowser.open("http://127.0.0.1:8765")
     with (DATA/"web-worker.log").open("a",encoding="utf-8") as log:
         worker=subprocess.Popen([sys.executable,"-m","v4.multi_paper","--db",str(DB)],cwd=ROOT,stdout=log,stderr=log)
