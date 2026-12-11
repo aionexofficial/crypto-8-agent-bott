@@ -1,6 +1,7 @@
 """Public DEX Screener discovery; not a complete Pump.fun launch feed."""
 import json
-from urllib.request import urlopen, Request
+from urllib.request import Request
+from v4.safe_http import urlopen
 from urllib.parse import quote
 
 BASE = "https://api.dexscreener.com"
