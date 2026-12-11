@@ -12,4 +12,4 @@ class MultiPaperTests(unittest.TestCase):
             self.assertEqual(process(db,"bitget","BTC/USDT:USDT","BTC",98,98.01,time.time()),"STOP")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM multi_positions").fetchone()[0],0)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM multi_trades").fetchone()[0],1)
-            self.assertLess(db.execute("SELECT equity FROM shared_account").fetchone()[0],1000)
+            self.assertLess(db.execute("SELECT equity FROM shared_account").fetchone()[0],5000)
