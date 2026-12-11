@@ -1,5 +1,5 @@
 import json
-from urllib.request import urlopen
+from v4.safe_http import urlopen
 from urllib.parse import urlencode
 
 def request(path, **params):
