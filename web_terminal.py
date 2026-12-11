@@ -105,7 +105,7 @@ def snapshot():
     with lock:out=dict(state)
     with sqlite3.connect(DB,timeout=2) as db:
         db.row_factory=sqlite3.Row
-        for key,query in {"account":"SELECT * FROM shared_account","control":"SELECT * FROM multi_control","positions":"SELECT p.*,m.pnl AS unrealized,m.ts AS mark_ts FROM multi_positions p LEFT JOIN shared_marks m ON p.venue=m.venue AND p.coin=m.symbol","trades":"SELECT * FROM multi_trades ORDER BY ts DESC LIMIT 30","agents":"SELECT * FROM multi_decisions ORDER BY ts DESC LIMIT 20"}.items():
+        for key,query in {"strategies":"SELECT strategy,COUNT(*) AS closed,SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END) AS wins,SUM(pnl) AS pnl FROM strategy_results GROUP BY strategy","strategy_open":"SELECT strategy,COUNT(*) AS opened FROM strategy_open GROUP BY strategy","account":"SELECT * FROM shared_account","control":"SELECT * FROM multi_control","positions":"SELECT p.*,m.pnl AS unrealized,m.ts AS mark_ts FROM multi_positions p LEFT JOIN shared_marks m ON p.venue=m.venue AND p.coin=m.symbol","trades":"SELECT * FROM multi_trades ORDER BY ts DESC LIMIT 30","agents":"SELECT * FROM multi_decisions ORDER BY ts DESC LIMIT 20"}.items():
             try:out[key]=[dict(x) for x in db.execute(query)]
             except sqlite3.Error:out[key]=[]
         from v4.shared_risk import marked_equity
