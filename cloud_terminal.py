@@ -1,6 +1,6 @@
 import json,time,sqlite3
 from pathlib import Path
-from urllib.request import urlopen
+from v4.safe_http import urlopen
 import streamlit as st
 import streamlit.components.v1 as components
 from v4.multi_paper import init
