@@ -18,9 +18,6 @@ def assess(db,symbol,side,now=None):
     now=time.time() if now is None else now
     cutoff=now-30*86400
     groups={}
-    for name,where,args in (
-        ("direction","side=?",(side,)),
-        ("coin_direction","symbol=? AND side=?",(symbol,side))):
-        rows=db.execute("SELECT pnl FROM futures_trades WHERE ts>=? AND ts<=? AND "+where+" ORDER BY ts DESC,rowid DESC LIMIT 100",(cutoff,now,*args))
-        groups[name]=estimate([r[0] for r in rows])
+    groups["direction"]=estimate([r[0] for r in db.execute("SELECT pnl FROM futures_trades WHERE ts>=? AND ts<=? AND side=? ORDER BY ts DESC,rowid DESC LIMIT 100",(cutoff,now,side))])
+    groups["coin_direction"]=estimate([r[0] for r in db.execute("SELECT pnl FROM futures_trades WHERE ts>=? AND ts<=? AND symbol=? AND side=? ORDER BY ts DESC,rowid DESC LIMIT 100",(cutoff,now,symbol,side))])
     return {"factor":min(g["factor"] for g in groups.values()),"groups":groups}
