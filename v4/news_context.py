@@ -1,5 +1,6 @@
 import re,time
-from urllib.request import urlopen,Request
+from urllib.request import Request
+from v4.safe_http import urlopen
 from defusedxml import ElementTree
 
 POS={"approval","adoption","surge","rally","inflows","upgrade"}
