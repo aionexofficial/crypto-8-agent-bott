@@ -1,7 +1,7 @@
 """Paper only. Public Binance USD-M data; no credentials or order endpoints."""
 import json, sqlite3, time, math, argparse, os
 from . import okx_feed, bitget_feed
-from urllib.request import urlopen
+from v4.safe_http import urlopen
 from urllib.parse import urlencode
 from .futures_signal import signal, exit_decision, consensus
 from .strategy_select import select
