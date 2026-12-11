@@ -79,6 +79,28 @@ async def exchange_prices():
             print("Bitget WebSocket:",type(e).__name__,flush=True)
         with lock:state["price_source"]="REST"
         await asyncio.sleep(3)
+def venue_health():
+    import ccxt
+    from concurrent.futures import ThreadPoolExecutor
+    from v4.multi_market import VENUES
+    def probe(venue):
+        started=time.monotonic()
+        try:
+            ex=getattr(ccxt,venue)({"timeout":5000,"enableRateLimit":True})
+            if ex.has.get("fetchTime"):
+                remote=ex.fetch_time()
+                if remote is None:raise ValueError("No exchange time")
+            else:
+                ex.fetch_markets()
+            result={"venue":venue,"status":"OK","latency_ms":round((time.monotonic()-started)*1000),"checked":time.time()}
+        except Exception as e:
+            result={"venue":venue,"status":"ERROR","error":type(e).__name__,"checked":time.time()}
+        with lock:
+            state.setdefault("venue_health",{})[venue]=result
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        while True:
+            list(pool.map(probe,VENUES))
+            time.sleep(30)
 def snapshot():
     with lock:out=dict(state)
     with sqlite3.connect(DB,timeout=2) as db:
@@ -115,6 +137,7 @@ if __name__=="__main__":
     threading.Thread(target=lambda:asyncio.run(socket_server()),daemon=True).start()
     server=ThreadingHTTPServer(("127.0.0.1",8765),Handler)
     threading.Thread(target=feed,daemon=True).start()
+    threading.Thread(target=venue_health,daemon=True).start()
     threading.Thread(target=lambda:asyncio.run(exchange_prices()),daemon=True).start()
     webbrowser.open("http://127.0.0.1:8765")
     with (DATA/"web-worker.log").open("a",encoding="utf-8") as log:
