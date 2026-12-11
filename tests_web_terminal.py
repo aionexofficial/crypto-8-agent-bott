@@ -15,7 +15,7 @@ try:
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto("http://127.0.0.1:8765")
         page.wait_for_function("document.getElementById('account').textContent.includes('1000')",timeout=15000)
-        assert page.locator("section").count()==9
+        assert page.locator("section").count()==15
         assert page.locator("#radar").count()==1
         assert page.locator("#wallet").count()==1
         fps=page.evaluate("new Promise(resolve=>{let n=0,s=performance.now();function f(t){n++;if(t-s>=2000)resolve(n*1000/(t-s));else requestAnimationFrame(f)}requestAnimationFrame(f)})")
