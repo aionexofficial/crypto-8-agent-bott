@@ -19,6 +19,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS multi_decisions(venue TEXT,market TEXT,ts REAL,payload TEXT,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS strategy_open(venue TEXT,market TEXT,strategy TEXT,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS strategy_results(ts REAL,strategy TEXT,pnl REAL);
+    CREATE TABLE IF NOT EXISTS scan_coverage(venue TEXT,market TEXT,attempted REAL,analyzed REAL,error TEXT,PRIMARY KEY(venue,market));
     CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
     """)
 
@@ -95,21 +96,28 @@ def main():
     from concurrent.futures import ThreadPoolExecutor
     def venue_worker(venue):
         db=sqlite3.connect(a.db,timeout=30)
-        exchanges={};offset={}
+        exchanges={};offset={}; refreshed=0
         while True:
             try:
                 if venue not in exchanges:
                     ex=getattr(ccxt,venue)({"enableRateLimit":True,"timeout":5000,"options":{"defaultType":"swap"}})
                     ex.load_markets();exchanges[venue]=ex
                 ex=exchanges[venue]
+                if time.time()-refreshed>3600:
+                    ex.load_markets(True);refreshed=time.time()
                 markets=[s for s,m in ex.markets.items() if m.get("swap") and m.get("linear") and m.get("settle")=="USDT" and m.get("active") is not False]
-                if not markets: continue
+                if not markets: time.sleep(10);continue
+                with db:
+                    db.executemany("INSERT OR IGNORE INTO scan_coverage VALUES(?,?,NULL,NULL,NULL)",[(venue,m) for m in markets])
+                    for (old,) in db.execute("SELECT market FROM scan_coverage WHERE venue=?",(venue,)).fetchall():
+                        if old not in markets: db.execute("DELETE FROM scan_coverage WHERE venue=? AND market=?",(venue,old))
                 active=[x[0] for x in db.execute("SELECT market FROM multi_positions WHERE venue=?",(venue,))]
                 i=offset.get(venue,0);batch=[markets[(i+j)%len(markets)] for j in range(min(3,len(markets)))];offset[venue]=(i+3)%len(markets)
                 for market in dict.fromkeys(active+batch):
                     try:
                         decision="WAIT";candle=0;strategy="unknown"
-                        if market not in active:
+                        if market in batch:
+                            with db: db.execute("UPDATE scan_coverage SET attempted=?,error=? WHERE venue=? AND market=?",(time.time(),"insufficient fresh candles",venue,market))
                             rows=ex.fetch_ohlcv(market,"5m",limit=250)
                             now=time.time()*1000
                             rows=[x for x in rows if x[0]+300000<=now]
@@ -120,7 +128,9 @@ def main():
                                     analysis["laplace_research"]=laplace_research.evaluate([x[4] for x in rows],window=100)
                                 except ValueError:
                                     analysis["laplace_research"]={"mode":"research_only","status":"insufficient data"}
-                                with db:db.execute("INSERT OR REPLACE INTO multi_decisions VALUES(?,?,?,?)",(venue,market,time.time(),json.dumps(analysis)))
+                                with db:
+                                    db.execute("INSERT OR REPLACE INTO multi_decisions VALUES(?,?,?,?)",(venue,market,time.time(),json.dumps(analysis)))
+                                    db.execute("UPDATE scan_coverage SET analyzed=?,error=NULL WHERE venue=? AND market=?",(time.time(),venue,market))
                         book=ex.fetch_order_book(market,20) if decision in ("LONG","SHORT") else None
                         if book is not None:
                             # Local receipt time is not a substitute for exchange timestamp.
@@ -138,7 +148,9 @@ def main():
                                     last=db.execute("SELECT pnl FROM multi_trades WHERE venue=? AND market=? ORDER BY ts DESC LIMIT 1",(venue,market)).fetchone()
                                     if last: msg+=f" | Net K/Z: {last[0]:+.4f} USDT"
                                 if not notify(token,chat,msg): print("Telegram delivery failed",flush=True)
-                    except Exception as e: print(venue,market,type(e).__name__,flush=True)
+                    except Exception as e:
+                        with db: db.execute("UPDATE scan_coverage SET error=? WHERE venue=? AND market=?",(type(e).__name__,venue,market))
+                        print(venue,market,type(e).__name__,flush=True)
             except Exception as e: print(venue,type(e).__name__,flush=True)
 
             time.sleep(2)
