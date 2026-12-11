@@ -6,3 +6,6 @@ ccxt>=4.4,<5
 websocket-client>=1.8,<2
 
 plotly>=5.24,<7
+
+# Candidate rollback: must pass pip-audit before use with credentials.
+orjson==3.11.5
