@@ -30,6 +30,12 @@ def feed():
             bars=candles()
             with lock:state["candles"]=bars
         except Exception:pass
+        try:
+            with urlopen("https://api.bitget.com/api/v2/mix/market/merge-depth?symbol=BTCUSDT&productType=USDT-FUTURES&limit=20",timeout=8) as f:
+                book=json.load(f)["data"]
+            with lock:state.update(book=book,book_received=time.time())
+        except Exception:
+            with lock:state.pop("book",None)
         time.sleep(3)
 def snapshot():
     with lock:out=dict(state)
