@@ -3,11 +3,13 @@ import argparse,sqlite3,time,math,json
 from .shared_risk import init as risk_init,marked_equity
 from .ai_agents import assess as select
 from .multi_market import VENUES
+from . import macro_research, laplace_research
 FEE=.0006
 SLIP=.0005
 
 def init(db):
     risk_init(db)
+    macro_research.init(db)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS multi_control(id INTEGER PRIMARY KEY,active INTEGER);
     INSERT OR IGNORE INTO multi_control VALUES(1,1);
@@ -106,6 +108,11 @@ def main():
                             rows=[x for x in rows if x[0]+300000<=now]
                             if len(rows)>=200 and now-rows[-1][0]<=660000:
                                 analysis=select([x[4] for x in rows],[x[5] for x in rows]);decision=analysis["decision"];candle=rows[-1][0]
+                                analysis["macro_research"]=macro_research.context(db)
+                                try:
+                                    analysis["laplace_research"]=laplace_research.evaluate([x[4] for x in rows],window=100)
+                                except ValueError:
+                                    analysis["laplace_research"]={"mode":"research_only","status":"insufficient data"}
                                 with db:db.execute("INSERT OR REPLACE INTO multi_decisions VALUES(?,?,?,?)",(venue,market,time.time(),json.dumps(analysis)))
                         book=ex.fetch_order_book(market,20) if decision in ("LONG","SHORT") else None
                         if book is not None:
