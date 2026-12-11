@@ -47,11 +47,13 @@ def snapshot():
     return out
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.headers.get("Host") not in ("127.0.0.1:8765","localhost:8765"):
+            self.send_error(403);return
         try:
             if self.path=="/":data=(ROOT/"web_terminal.html").read_bytes();typ="text/html; charset=utf-8"
             elif self.path=="/state":data=json.dumps(snapshot()).encode();typ="application/json"
             else:self.send_error(404);return
-            self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(data)
+            self.send_response(200);self.send_header("Content-Type",typ);self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("X-Frame-Options","DENY");self.send_header("Referrer-Policy","no-referrer");self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:8766; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");self.end_headers();self.wfile.write(data)
         except Exception:self.send_error(503)
     def log_message(self,*args):pass
 async def stream(ws):
