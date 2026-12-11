@@ -1,6 +1,6 @@
 import re,time
 from urllib.request import urlopen,Request
-from xml.etree import ElementTree
+from defusedxml import ElementTree
 
 POS={"approval","adoption","surge","rally","inflows","upgrade"}
 NEG={"hack","exploit","lawsuit","ban","outflows","crash","liquidation"}
