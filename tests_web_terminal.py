@@ -1,5 +1,5 @@
 import subprocess,sys,time,urllib.request
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 p=subprocess.Popen([sys.executable,"web_terminal.py"])
 try:
     for _ in range(60):
@@ -14,7 +14,8 @@ try:
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto("http://127.0.0.1:8765")
-        page.wait_for_function("document.getElementById('account').textContent.includes('1000')",timeout=15000)
+        expect(page.locator("#account")).to_contain_text("5000",timeout=15000)
+        assert page.locator(".agentcard").count()==8
         assert page.locator("section").count()==15
         assert page.locator("#radar").count()==1
         assert page.locator("#wallet").count()==1
