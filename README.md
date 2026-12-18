@@ -33,3 +33,7 @@ iPhone tarayıcısından kullanılabilen, sadece **sanal işlem** yapan Streamli
 4. Safari üzerinden ana ekrana ekleyebilirsin.
 
 No passwords, seed phrases, private keys or API secrets should be committed.
+
+## Kronos tahmin katmanı (isteğe bağlı)
+
+Kurulum, sanal araştırma, ve backtest için [KRONOS.md](KRONOS.md). Gerçek emir yok.

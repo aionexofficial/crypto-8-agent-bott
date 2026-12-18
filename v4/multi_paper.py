@@ -5,6 +5,7 @@ from .shared_risk import init as risk_init,marked_equity
 from .ai_agents import assess as select
 from .multi_market import VENUES
 from . import macro_research, laplace_research, news_agent_research
+from .kronos_agent import ForecastWorker, mode as kronos_mode, gate as kronos_gate
 FEE=.0006
 SLIP=.0005
 
@@ -24,7 +25,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS multi_seen(venue TEXT,market TEXT,candle INTEGER,PRIMARY KEY(venue,market));
     """)
 
-def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None,strategy="unknown"):
+def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None,strategy="unknown",size_factor=1.):
     if not all(math.isfinite(x) for x in (bid,ask,ts)) or not 0<bid<=ask or abs(time.time()-ts)>15: return "stale"
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -67,7 +68,8 @@ def process(db,venue,market,coin,bid,ask,ts,decision="WAIT",candle=0,book=None,s
         if db.execute("SELECT 1 FROM shared_positions WHERE symbol=?",(coin,)).fetchone(): return "duplicate coin"
         if db.execute("SELECT 1 FROM multi_seen WHERE venue=? AND market=? AND candle=?",(venue,market,candle)).fetchone(): return "duplicate candle"
         gross=db.execute("SELECT COALESCE(SUM(notional),0) FROM shared_positions").fetchone()[0]
-        size=min(100,budget*.1,budget*.3-gross)
+        if not math.isfinite(size_factor) or not 0<size_factor<=1: return "forecast gate"
+        size=min(100*size_factor,budget*.1*size_factor,budget*.3-gross)
         if size<10: return "exposure"
         side=1 if decision=="LONG" else -1
         entry=(ask if side==1 else bid)*(1+side*SLIP)
@@ -95,6 +97,7 @@ def main():
         return
     db.close()
     from concurrent.futures import ThreadPoolExecutor
+    kronos=ForecastWorker()
     def venue_worker(venue):
         db=sqlite3.connect(a.db,timeout=30)
         exchanges={};offset={}; refreshed=0
@@ -114,17 +117,32 @@ def main():
                         if old not in markets: db.execute("DELETE FROM scan_coverage WHERE venue=? AND market=?",(venue,old))
                 active=[x[0] for x in db.execute("SELECT market FROM multi_positions WHERE venue=?",(venue,))]
                 i=offset.get(venue,0);batch=[markets[(i+j)%len(markets)] for j in range(min(3,len(markets)))];offset[venue]=(i+3)%len(markets)
+                revisit=kronos.ready_markets(venue) if kronos_mode()!="off" else []
+                batch=list(dict.fromkeys(batch+revisit))
                 for market in dict.fromkeys(active+batch):
                     try:
-                        decision="WAIT";candle=0;strategy="unknown"
+                        decision="WAIT";candle=0;strategy="unknown";size_factor=1.;forecast=None
                         if market in batch:
                             with db: db.execute("UPDATE scan_coverage SET attempted=?,error=? WHERE venue=? AND market=?",(time.time(),"insufficient fresh candles",venue,market))
-                            rows=ex.fetch_ohlcv(market,"5m",limit=250)
+                            try:
+                                rows=ex.fetch_ohlcv(market,"5m",limit=513 if kronos_mode()!="off" else 250)
+                            except Exception:
+                                if kronos_mode()=="off": raise
+                                rows=ex.fetch_ohlcv(market,"5m",limit=250)
                             now=time.time()*1000
                             rows=[x for x in rows if x[0]+300000<=now]
                             if len(rows)>=200 and now-rows[-1][0]<=660000:
                                 analysis=select([x[4] for x in rows],[x[5] for x in rows]);decision=analysis["decision"];candle=rows[-1][0];strategy=analysis.get("strategy","unknown")
                                 analysis["macro_research"]=macro_research.context(db)
+                                if kronos_mode()!="off":
+                                    forecast=kronos.request(venue,market,rows,decision)
+                                    analysis["kronos"]=forecast
+                                    factor=kronos_gate(forecast,decision)
+                                    analysis["kronos_factor"]=factor
+                                    if kronos_mode()=="paper_gate" and market not in active and decision in ("LONG","SHORT"):
+                                        size_factor=factor
+                                        if not factor: decision="WAIT"
+                                        analysis["decision"]=decision
                                 try:
                                     analysis["laplace_research"]=laplace_research.evaluate([x[4] for x in rows],window=100)
                                 except ValueError:
@@ -138,7 +156,9 @@ def main():
                             # Local receipt time is not a substitute for exchange timestamp.
                             if book.get("timestamp") is None: decision="WAIT"
                         t=ex.fetch_ticker(market)
-                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book,strategy)
+                        if kronos_mode()=="paper_gate" and decision in ("LONG","SHORT"):
+                            if not forecast or forecast.get("candle")!=candle or time.time()*1000-candle>600000 or abs((float(t["bid"])+float(t["ask"]))/2/forecast["reference"]-1)>.004: decision="WAIT"
+                        result=process(db,venue,market,ex.market(market)["base"],float(t["bid"]),float(t["ask"]),float(t["timestamp"])/1000,decision,candle,book,strategy,size_factor)
                         print(venue,market,result,flush=True)
                         if result in ("LONG","SHORT","STOP","TARGET","TRAIL"):
                             token=os.environ.get("TELEGRAM_BOT_TOKEN","")

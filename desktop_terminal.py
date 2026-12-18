@@ -49,7 +49,7 @@ def refresh():
             active=db.execute("SELECT active FROM multi_control").fetchone()[0]
             for item in ai_table.get_children():ai_table.delete(item)
             for venue,market,ts,payload in db.execute("SELECT venue,market,ts,payload FROM multi_decisions ORDER BY ts DESC LIMIT 100"):
-                d=json.loads(payload);ai_table.insert("","end",values=(venue,market,d.get("decision"),str(d.get("agents",{})),round(time.time()-ts)))
+                d=json.loads(payload);ai_table.insert("","end",values=(venue,market,d.get("decision"),str(d.get("agents",{}))+" | Kronos: "+str(d.get("kronos",{}).get("status","off"))+" "+str(d.get("kronos",{}).get("direction","")),round(time.time()-ts)))
             balance.set(f"FUTURES • PAPER | Motor: {'ÇALIŞIYOR' if worker is not None and worker.poll() is None else 'KAPALI'} | Sermaye {equity:.2f} USDT | Anlık {marked if marked is not None else 'veri eski'} | Risk {'KİLİTLİ' if halted else 'normal'} | {'Aktif' if active else 'Durdu'}")
             for item in table.get_children():table.delete(item)
             for item in history.get_children():history.delete(item)
